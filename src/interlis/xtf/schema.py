@@ -371,6 +371,20 @@ def concrete_structure_subclasses(
     return result
 
 
+def concrete_structure(declared: MetaInstance, tag: str, *symbol_tables: SymbolTable | None) -> MetaInstance:
+    """The structure an occurrence really is: the subclass of `declared` its wire tag names, else `declared`.
+
+    Pass the table of the model that declares the subclass (an imported model's, for a base model's extension).
+    """
+    name = tag.rsplit(".", 1)[-1]
+    if name == getattr(declared, "Name", None):
+        return declared
+    for candidate in concrete_structure_subclasses(declared, *symbol_tables):
+        if candidate.Name == name:
+            return candidate
+    return declared
+
+
 def restriction_candidates(resolved: ResolvedAttribute) -> list[MetaInstance]:
     """Return every candidate class of a `CLASS RESTRICTION(A; B; C)`.
 

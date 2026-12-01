@@ -14,6 +14,7 @@ from interlis.metamodel.instance import MetaInstance
 from interlis.xtf.parse import RawNode, XtfBasket, XtfObject, XtfTransfer, iter_objects
 from interlis.xtf.schema import (
     ResolvedAttribute,
+    concrete_structure,
     coord_axes,
     enum_values,
     home_symbol_table,
@@ -655,12 +656,20 @@ def _validate_resolved_attr(
         if kind == "Class" and getattr(resolved.type_instance, "Kind", None) == "Structure":
             # STRUCTURE-typed attribute: validate its content like a root object's. A REF in its subtree belongs to the
             # inner attribute and is checked against that one's declared target.
+            # An occurrence of an extension (`BAG OF Surface3D` holding `PlanarSurface3D`) is checked against the
+            # structure its tag names, looked up in the imported models too.
+            tables = (home_table, symbol_table, *(repository.loaded_models().values() if repository else ()))
             for node in raw_nodes:
                 wrapper = node if already_unwrapped else (node.children[0] if node.children else None)
                 child_attrs = group_by_tag(wrapper.children) if wrapper is not None else {}
+                structure = (
+                    concrete_structure(resolved.type_instance, wrapper.tag, *tables)
+                    if wrapper is not None
+                    else resolved.type_instance
+                )
                 issues.extend(
                     _validate_attrs(
-                        resolved.type_instance,
+                        structure,
                         child_attrs,
                         path_prefix=path,
                         basket_bid=basket_bid,
