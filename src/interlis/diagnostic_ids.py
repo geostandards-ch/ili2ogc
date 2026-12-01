@@ -105,6 +105,11 @@ REGISTRY: dict[str, tuple[str, str]] = {
     # -- convert-jsonfg (.xtf -> JSON-FG) --------------------------------
     "JSONFG-TYPE-UNSUPPORTED": ("A", "an attribute's type did not resolve - its wire value is passed through untyped"),
     "JSONFG-GEOMETRY-UNREADABLE": ("A", "a geometry value could not be read (e.g. a custom LINE FORM) - left out"),
+    "JSONFG-PRIMARY-GEOMETRY-INVALID": (
+        "C",
+        "a !!@primaryGeometry designation is ignored: several attributes marked, a value other than true/false, "
+        "or not a geometry",
+    ),
     "JSONFG-MULTIVALUE-UNRESOLVED": ("C", "a BAG/LIST OF element type did not resolve - provide its model via --repo"),
     "JSONFG-VIEW-BASE-MISSING": ("C", "a VIEW base model is not resolvable - provide it via --repo"),
     "JSONFG-VIEW-WHERE-UNSUPPORTED": (

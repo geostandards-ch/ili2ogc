@@ -6,6 +6,39 @@ from interlis.xtf.schema import attributes_of, line_allows_arcs
 GEOMETRY_KINDS = {"CoordType", "LineType"}
 
 
+def _primary_geometry_values(attributes: dict) -> dict[str, str]:
+    """`attribute name -> lower-cased value` of every `!!@primaryGeometry` meta-attribute among `attributes`."""
+    values: dict[str, str] = {}
+    for name, attr in attributes.items():
+        for mark in getattr(attr, "MetaAttribute", None) or []:
+            if mark.Name == "primaryGeometry":
+                values[name] = str(mark.Value).strip().lower()
+    return values
+
+
+def designated_primary_geometry(attributes: dict) -> str | None:
+    """The attribute marked `!!@primaryGeometry=true` (OGC 24-017r1 SS7.3.8), `None` unless exactly one is."""
+    marked = [name for name, value in _primary_geometry_values(attributes).items() if value == "true"]
+    return marked[0] if len(marked) == 1 else None
+
+
+def primary_geometry_problems(attributes: dict, geometry_names: set[str]) -> list[tuple[str, str]]:
+    """`(attribute, why)` for each ignored `!!@primaryGeometry`: several `true`, not true/false, not a geometry."""
+    values = _primary_geometry_values(attributes)
+    problems = []
+    marked = [name for name, value in values.items() if value == "true"]
+    if len(marked) > 1:
+        problems.append(
+            (marked[0], f"{', '.join(marked)} are all marked !!@primaryGeometry=true (only one allowed): ignored")
+        )
+    for name, value in values.items():
+        if value not in ("true", "false"):
+            problems.append((name, f"!!@primaryGeometry={value} is neither true nor false: ignored"))
+        elif value == "true" and name not in geometry_names:
+            problems.append((name, "!!@primaryGeometry=true on an attribute that is not a geometry: ignored"))
+    return problems
+
+
 def is_solid3d(type_instance: MetaInstance | None) -> bool:
     """Whether `type_instance` is (an occurrence of) `Geometry3D_V2.Solid3D`.
 

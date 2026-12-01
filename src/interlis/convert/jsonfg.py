@@ -20,11 +20,13 @@ from interlis.convert.constraint_eval import (
 )
 from interlis.convert.geometry_kinds import (
     GEOMETRY_KINDS,
+    designated_primary_geometry,
     is_chbase_multisurface,
     is_composite_surface3d,
     is_curve3d,
     is_pointcloud3d,
     is_solid3d,
+    primary_geometry_problems,
 )
 from interlis.convert.jsonschema import (
     TYPE_KEY,
@@ -966,7 +968,28 @@ def _object_to_feature(
         if result is not None:
             resolved_geometries.append((name, *result))
     placed_names: set[str] = set()
-    if len(resolved_geometries) == 1:
+    marked_attrs = {name: r.attr for name, r in resolved_attrs.items()}
+    primary = designated_primary_geometry(marked_attrs)
+    all_geometry_names = (
+        geometry_names_set
+        | solid3d_names
+        | curve3d_names
+        | composite_surface3d_names
+        | pointcloud3d_names
+        | chbase_multisurface_names
+    )
+    seen = _CRS_SEEN.get()
+    for name, detail in primary_geometry_problems(marked_attrs, all_geometry_names):
+        key = ("JSONFG-PRIMARY-GEOMETRY-INVALID", f"{getattr(cls, 'Name', '?')}.{name}:{detail}")
+        if seen is not None and key not in seen:
+            seen.add(key)
+            _record("JSONFG-PRIMARY-GEOMETRY-INVALID", marked_attrs[name], detail)
+    designated = [g for g in resolved_geometries if g[0] == primary]
+    if designated:
+        geom_name, place, crs_uri = designated[0]
+        properties.pop(geom_name, None)
+        placed_names.add(geom_name)
+    elif len(resolved_geometries) == 1:
         geom_name, place, crs_uri = resolved_geometries[0]
         properties.pop(geom_name, None)
         placed_names.add(geom_name)
