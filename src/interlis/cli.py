@@ -43,9 +43,11 @@ from interlis.diagnostics import (
     DiagnosticBag,
     Location,
     builder_warnings_to_diagnostics,
+    explain_rule,
     render_sarif,
     render_text,
     severity_for_class,
+    similar_rules,
 )
 from interlis.metamodel.instance import MetaInstance
 from interlis.runtime.parse import meta_attribute_comments_in_file, parse_file
@@ -1358,9 +1360,30 @@ def cmd_convert_cql2(args: argparse.Namespace) -> int:
 _DEPRECATED_COMMANDS = {"convert": "convert-jsonschema", "import": "import-xtf", "validate": "validate-xtf"}
 
 
+class _ExplainAction(argparse.Action):
+    """`--explain ID`: describe a diagnostic id and exit, before the required command is checked (as `--version`)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        text = explain_rule(values)
+        if text is None:
+            close = similar_rules(values)
+            hint = f" - did you mean {', '.join(close)}?" if close else ""
+            _error(f"unknown diagnostic id {values!r}{hint}")
+            parser.exit(ExitCode.NOT_FOUND)
+        print(text)
+        parser.exit(ExitCode.OK)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="interlis", description="Pure-Python INTERLIS runtime.")
     parser.add_argument("--version", action="version", version=f"ili2ogc {_package_version()}")
+    parser.add_argument(
+        "--explain",
+        action=_ExplainAction,
+        metavar="ID",
+        help="Describe a diagnostic id as printed in a diagnostic (e.g. JSONFG-GEOM-NO-CRS): its class, what it "
+        "means and what to do, then exit. Case does not matter.",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     build_parser = subparsers.add_parser("build", help="Parse an .ili file and print the built model.")
