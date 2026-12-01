@@ -12,7 +12,7 @@ import jsonschema
 from interlis.builder.forward_refs import SymbolTable
 from interlis.convert.constraint_catalogue import class_constraints
 from interlis.convert.constraint_eval import describe_expression
-from interlis.convert.geometry_kinds import GEOMETRY_KINDS, geometry_format
+from interlis.convert.geometry_kinds import GEOMETRY_KINDS, designated_primary_geometry, geometry_format
 from interlis.convert.temporal import temporal_roles
 from interlis.convert.view_formation import (
     geometry_inspection,
@@ -551,7 +551,10 @@ def class_to_json_schema(
         for name, role in temporal_roles(direct).items():
             properties[name][ROLE_KEY] = role
     spatial = [name for name, prop in properties.items() if is_spatial_schema(prop)]
-    if len(spatial) == 1:
+    primary = designated_primary_geometry({name: attr for name, attr in members.items() if name in spatial})
+    if primary is not None and is_feature:
+        properties[primary][ROLE_KEY] = PRIMARY_GEOMETRY
+    elif len(spatial) == 1:
         properties[spatial[0]][ROLE_KEY] = PRIMARY_GEOMETRY
     if is_polymorphic_structure(class_instance, symbol_table) and not getattr(class_instance, "Abstract", False):
         properties = {TYPE_KEY: {"const": structure_discriminant(class_instance, symbol_table)}, **properties}

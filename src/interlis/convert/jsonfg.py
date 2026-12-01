@@ -20,11 +20,13 @@ from interlis.convert.constraint_eval import (
 )
 from interlis.convert.geometry_kinds import (
     GEOMETRY_KINDS,
+    designated_primary_geometry,
     is_chbase_multisurface,
     is_composite_surface3d,
     is_curve3d,
     is_pointcloud3d,
     is_solid3d,
+    primary_geometry_problems,
 )
 from interlis.convert.jsonschema import (
     TYPE_KEY,
@@ -55,7 +57,7 @@ from interlis.xtf.parse import RawNode, XtfObject, XtfTransfer
 from interlis.xtf.schema import (
     ResolvedAttribute,
     attributes_of,
-    concrete_structure_subclasses,
+    concrete_structure,
     home_symbol_table,
     is_class_compatible,
     is_integer_range,
@@ -255,22 +257,11 @@ def _structure_value(
     wrapper = node if already_unwrapped else (node.children[0] if node.children else None)
     if wrapper is None or not isinstance(resolved.type_instance, MetaInstance):
         return {}
-    structure = _concrete_structure(resolved.type_instance, wrapper.tag, symbol_table)
+    structure = concrete_structure(resolved.type_instance, wrapper.tag, symbol_table)
     value = members_value(structure, group_by_tag(wrapper.children), symbol_table=symbol_table)
     if is_polymorphic_structure(structure, symbol_table):
         return {TYPE_KEY: structure_discriminant(structure, symbol_table), **value}
     return value
-
-
-def _concrete_structure(declared: MetaInstance, tag: str, symbol_table: SymbolTable | None) -> MetaInstance:
-    """The structure an occurrence really is: the subclass of `declared` its wire tag names, else `declared`."""
-    name = tag.rsplit(".", 1)[-1]
-    if name == getattr(declared, "Name", None) or symbol_table is None:
-        return declared
-    for candidate in concrete_structure_subclasses(declared, symbol_table):
-        if candidate.Name == name:
-            return candidate
-    return declared
 
 
 def _multi_value(resolved: ResolvedAttribute, raw_nodes: list[RawNode], *, symbol_table: SymbolTable | None) -> Any:
@@ -977,7 +968,28 @@ def _object_to_feature(
         if result is not None:
             resolved_geometries.append((name, *result))
     placed_names: set[str] = set()
-    if len(resolved_geometries) == 1:
+    marked_attrs = {name: r.attr for name, r in resolved_attrs.items()}
+    primary = designated_primary_geometry(marked_attrs)
+    all_geometry_names = (
+        geometry_names_set
+        | solid3d_names
+        | curve3d_names
+        | composite_surface3d_names
+        | pointcloud3d_names
+        | chbase_multisurface_names
+    )
+    seen = _CRS_SEEN.get()
+    for name, detail in primary_geometry_problems(marked_attrs, all_geometry_names):
+        key = ("JSONFG-PRIMARY-GEOMETRY-INVALID", f"{getattr(cls, 'Name', '?')}.{name}:{detail}")
+        if seen is not None and key not in seen:
+            seen.add(key)
+            _record("JSONFG-PRIMARY-GEOMETRY-INVALID", marked_attrs[name], detail)
+    designated = [g for g in resolved_geometries if g[0] == primary]
+    if designated:
+        geom_name, place, crs_uri = designated[0]
+        properties.pop(geom_name, None)
+        placed_names.add(geom_name)
+    elif len(resolved_geometries) == 1:
         geom_name, place, crs_uri = resolved_geometries[0]
         properties.pop(geom_name, None)
         placed_names.add(geom_name)
