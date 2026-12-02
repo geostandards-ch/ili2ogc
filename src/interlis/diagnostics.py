@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, field
 
@@ -56,6 +57,46 @@ class Diagnostic:
     def klass(self) -> str:
         """A / B / C for a converter limitation; '' for a data-validation finding."""
         return REGISTRY[self.rule][0] if self.rule in REGISTRY else ""
+
+
+_CLASS_MEANING = {
+    "A": (
+        "not yet implemented",
+        "the construct is not converted yet: the output leaves it out or passes it through untyped. "
+        "Report it, with the model, if it blocks you.",
+    ),
+    "B": (
+        "cannot be expressed in the target",
+        "INTERLIS states more than the target format can: the output approximates or omits it, by design.",
+    ),
+    "C": (
+        "missing or unusable input",
+        "something the converter needs was not given (a model via --repo, a catalogue via --catalog), did not "
+        "resolve, or cannot be used as written (e.g. an invalid meta-attribute); the message of the diagnostic "
+        "names the fix.",
+    ),
+}
+
+
+def explain_rule(rule: str) -> str | None:
+    """What a diagnostic id means and what to do about it, or `None` if `rule` is not an id (case is ignored)."""
+    rule = rule.strip().upper()
+    if rule in REGISTRY:
+        klass, summary = REGISTRY[rule]
+        name, advice = _CLASS_MEANING[klass]
+        severity = severity_for_class(klass)
+        return (
+            f"{rule}  (class {klass}: {name})\n  {summary}\n  {advice[0].upper()}{advice[1:]}\n"
+            f"  Reported as a {severity}; --strict makes any diagnostic fail the run."
+        )
+    if rule in EXTRA_RULES:
+        return f"{rule}  (data finding)\n  {EXTRA_RULES[rule]}"
+    return None
+
+
+def similar_rules(text: str, limit: int = 3) -> list[str]:
+    """The registered ids closest to `text`, for a mistyped `--explain`."""
+    return difflib.get_close_matches(text.strip().upper(), [*REGISTRY, *EXTRA_RULES], n=limit, cutoff=0.6)
 
 
 def severity_for_class(klass: str) -> str:
