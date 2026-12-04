@@ -861,44 +861,21 @@ def _with_feature_type(selector: dict[str, Any] | None, feature_type: str | None
     return _and_selector({"op": "=", "args": [{"sysId": "dataLayer.id"}, feature_type]}, selector)
 
 
-class ScaleRangeError(ValueError):
-    """A `MinScaleDenominator`/`MaxScaleDenominator` pair that selects no scale at all."""
-
-
-def scale_selector(params: dict[str, Any]) -> dict[str, Any] | None:
-    """`viz.sd` conjunction for a rule's `MinScaleDenominator`/`MaxScaleDenominator` parameters.
-
-    Visible when `denominator >= Min` and `denominator < Max`; absent or 0 means no bound. pycartosym's SLD
-    writer turns these back into `se:MinScaleDenominator`/`se:MaxScaleDenominator`.
-    """
-    bounds: dict[str, float] = {}
-    for name in ("MinScaleDenominator", "MaxScaleDenominator"):
-        value = params.get(name)
-        if value is None:
-            continue
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise NotImplementedError(f"{name} must be a literal number, got {value!r}")
-        bounds[name] = value
-    low, high = bounds.get("MinScaleDenominator", 0), bounds.get("MaxScaleDenominator", 0)
-    if low and high and low >= high:
-        raise ScaleRangeError(
-            f"MinScaleDenominator {low:g} is not below MaxScaleDenominator {high:g}: no scale selected"
-        )
-    selector = None
-    if low:
-        selector = {"op": ">=", "args": [{"sysId": "viz.sd"}, low]}
-    if high:
-        selector = _and_selector(selector, {"op": "<", "args": [{"sysId": "viz.sd"}, high]})
-    return selector
+DEFAULT_SCALE_PARAMETER = "ScaleDenominator"
 
 
 def styling_rule_from_drawing_rule(
-    drawing_rule: MetaInstance, sign_library: SignLibrary | None = None, feature_type: str | None = None
+    drawing_rule: MetaInstance,
+    sign_library: SignLibrary | None = None,
+    feature_type: str | None = None,
+    scale_parameter: str | None = DEFAULT_SCALE_PARAMETER,
 ) -> StylingRule:
     """Build one pycartosym `StylingRule` from an INTERLIS `DrawingRule`.
 
     `WHERE` becomes a CQL2 filter (with `feature_type` as a layer condition), `Priority` the z-order, and the sign
-    reference is resolved through `sign_library`. Only the first `CondSignParamAssignment` is used.
+    reference is resolved through `sign_library`. Only the first `CondSignParamAssignment` is used. The run-time
+    parameter named `scale_parameter` (`WHERE PARAMETER ScaleDenominator < 5000`) is the display scale denominator,
+    `viz.sd`, which the SLD writer turns into `se:MinScaleDenominator`/`se:MaxScaleDenominator`.
     """
     conditions = drawing_rule.Rule if isinstance(drawing_rule.Rule, list) else [drawing_rule.Rule]
     cond = conditions[0]
@@ -917,9 +894,8 @@ def styling_rule_from_drawing_rule(
                 sign_object = sign_library.by_name.get(name)
             continue
         params[assignment.Param] = to_cql2(assignment.Assignment)
-    selector = _with_feature_type(
-        _and_selector(to_cql2(where) if where is not None else None, scale_selector(params)), feature_type
-    )
+    runtime_params = {scale_parameter: {"sysId": "viz.sd"}} if scale_parameter else None
+    selector = _with_feature_type(to_cql2(where, runtime_params) if where is not None else None, feature_type)
 
     symbolizer_kwargs: dict[str, Any] = {}
     if "Priority" in params:
@@ -993,6 +969,7 @@ def graphic_attribute_problems(
         tables = [symbol_table, *(repository.loaded_models().values() if repository is not None else ())]
         for table in tables:
             known |= set(schema_members_of(base, table))
+    run_time = _run_time_parameter_names([symbol_table, *(repository.loaded_models().values() if repository else ())])
     rules = graphic.DrawingRule if isinstance(graphic.DrawingRule, list) else [graphic.DrawingRule]
     problems: list[str] = []
     for rule in rules:
@@ -1000,11 +977,24 @@ def graphic_attribute_problems(
             parts = [getattr(condition, "Where", None), condition.Assignments]
             for name in dict.fromkeys(_cited_attributes(parts, set())):
                 if name not in known:
+                    hint = f" - {name!r} is a run-time parameter: write PARAMETER {name}" if name in run_time else ""
                     problems.append(
                         f"DrawingRule {getattr(rule, 'Name', None)!r} cites attribute {name!r}, "
-                        f"which {getattr(base, 'Name', None)!r} does not declare"
+                        f"which {getattr(base, 'Name', None)!r} does not declare{hint}"
                     )
     return problems
+
+
+def _run_time_parameter_names(tables: list[SymbolTable]) -> set[str]:
+    """Names of the run-time parameters (a model's `PARAMETER` section: `Model.Name`) known to `tables`."""
+    names: set[str] = set()
+    for table in tables:
+        for instance in table.all_registered():
+            if isinstance(instance, MetaInstance) and instance._qualified_class.endswith(".AttrOrParam"):
+                qualified = table.qualified_name_of(instance)
+                if qualified is not None and qualified.count(".") == 1:
+                    names.add(qualified.rsplit(".", 1)[-1])
+    return names
 
 
 def _priority_sort_key(rule: StylingRule) -> tuple[bool, float]:
@@ -1033,6 +1023,7 @@ def graphic_to_style(
     sign_library: SignLibrary | None = None,
     symbol_table: SymbolTable | None = None,
     repository: ModelRepository | None = None,
+    scale_parameter: str | None = DEFAULT_SCALE_PARAMETER,
 ) -> Style:
     """Build one pycartosym `Style` from a built INTERLIS `GRAPHIC`, one `StylingRule` per `DrawingRule`.
 
@@ -1047,7 +1038,9 @@ def graphic_to_style(
         feature_type = getattr(base, "Name", None)
     drawing_rules = graphic.DrawingRule if isinstance(graphic.DrawingRule, list) else [graphic.DrawingRule]
     styling_rules = [
-        styling_rule_from_drawing_rule(rule, sign_library=sign_library, feature_type=feature_type)
+        styling_rule_from_drawing_rule(
+            rule, sign_library=sign_library, feature_type=feature_type, scale_parameter=scale_parameter
+        )
         for rule in drawing_rules
     ]
     styling_rules.sort(key=_priority_sort_key)

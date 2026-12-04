@@ -1270,9 +1270,11 @@ def cmd_convert_sld(args: argparse.Namespace) -> int:
                 if not args.paper_units
                 else _cartosym_mod.paper_as_millimetres()
             ):
-                style = _cartosym_mod.graphic_to_style(graphic, sign_library, builder.symbol_table, repository)
+                style = _cartosym_mod.graphic_to_style(
+                    graphic, sign_library, builder.symbol_table, repository, scale_parameter=args.scale_parameter
+                )
                 rendered[name] = _cartosym_mod.write_sld(style)
-        except (NotImplementedError, _cartosym_mod.ScaleRangeError) as exc:
+        except (NotImplementedError, _cql2_mod.UnsupportedExpressionError) as exc:
             _warn(f"GRAPHIC {name!r}: {exc} - skipped")
     if refused and not rendered:
         return ExitCode.INVALID
@@ -1850,6 +1852,15 @@ def main(argv: list[str] | None = None) -> int:
         help="For a symbology whose lengths are metres on paper at scale 1.0: write them as millimetres (0.0002 -> "
         "0.2 mm), which the SLD writer turns into pixels at 0.28 mm per pixel; dashes become DLength x width. Use "
         "--dpi instead to pick another resolution. Default keeps the raw numbers, as ground metres.",
+    )
+    convert_sld_parser.add_argument(
+        "--scale-parameter",
+        metavar="NAME",
+        default=_cartosym_mod.DEFAULT_SCALE_PARAMETER,
+        help="Name of the run-time parameter (model-level PARAMETER section) that holds the display scale "
+        "denominator. A drawing rule filtering on it (WHERE PARAMETER ScaleDenominator < 500000) gets an SLD scale "
+        "range (se:MinScaleDenominator/se:MaxScaleDenominator). A rule comparing any other run-time parameter is "
+        "skipped with a warning. Default: %(default)s.",
     )
     convert_sld_parser.set_defaults(func=cmd_convert_sld)
 
