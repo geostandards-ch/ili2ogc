@@ -1,10 +1,13 @@
 """Evaluate a `CONSTRAINT`'s expression tree against one Feature's `properties`.
 
-Returns a list of messages (empty means valid). Supports relational and logical operators, `DEFINED(...)` and
-attribute paths; anything else raises `UnsupportedExpressionError`. Constraints spanning several Features are skipped.
+Returns a list of messages (empty means valid). Supports relational, logical and arithmetic operators, `DEFINED(...)`
+and attribute paths; anything else raises `UnsupportedExpressionError`. Constraints spanning several Features are
+skipped.
 """
 
+import operator
 import re
+from functools import reduce
 from typing import Any
 
 from interlis.metamodel.instance import MetaInstance
@@ -18,6 +21,8 @@ _RELATIONAL_SYMBOLS = {
     "LessOrEqual": "<=",
     "GreaterOrEqual": ">=",
 }
+_ARITHMETIC = {"Add": operator.add, "Sub": operator.sub, "Mult": operator.mul, "Div": operator.truediv}
+_ARITHMETIC_SYMBOLS = {"Add": "+", "Sub": "-", "Mult": "*", "Div": "/"}
 _MISSING = object()
 
 
@@ -42,6 +47,13 @@ def _as_bool(value: Any) -> bool:
     if isinstance(value, str):
         return value == "true"
     return bool(value)
+
+
+def _as_number(value: Any) -> int | float:
+    number = _try_number(value, None) if isinstance(value, str) else value
+    if isinstance(number, bool) or not isinstance(number, (int, float)):
+        raise UnsupportedExpressionError(f"arithmetic needs numbers, got {value!r}")
+    return number
 
 
 def _align(left: Any, right: Any) -> tuple[Any, Any]:
@@ -110,6 +122,8 @@ def describe_expression(expr: MetaInstance) -> str:
             return " OR ".join(subs)
         if op == "Implication":
             return f"{subs[0]} => {subs[1]}"
+        if op in _ARITHMETIC_SYMBOLS:
+            return "(" + f" {_ARITHMETIC_SYMBOLS[op]} ".join(subs) + ")"
         return f"{op}({', '.join(subs)})"
     if qualified.endswith("UnaryExpr"):
         sub = describe_expression(expr.SubExpression) if expr.SubExpression is not None else "?"
@@ -155,6 +169,12 @@ def _evaluate_compound(expr: MetaInstance, properties: dict[str, Any]) -> Any:
         left = evaluate_expression(subs[0], properties)
         right = evaluate_expression(subs[1], properties)
         return _compare(op, left, right)
+    if op in _ARITHMETIC:
+        numbers = [_as_number(evaluate_expression(sub, properties)) for sub in subs]
+        try:
+            return reduce(_ARITHMETIC[op], numbers)
+        except ZeroDivisionError as exc:
+            raise UndefinedValueError(f"division by zero in {describe_expression(expr)}") from exc
     if op == "And":
         return all(_as_bool(evaluate_expression(sub, properties)) for sub in subs)
     if op == "Or":
