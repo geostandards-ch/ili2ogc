@@ -4,6 +4,7 @@ Handles the same subset as `constraint_eval.py`; anything else raises `Unsupport
 rather than producing a partial filter.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from interlis.convert.constraint_eval import (
@@ -44,16 +45,23 @@ def _path_property_name(path_els: list[MetaInstance]) -> str:
     return ".".join(names)
 
 
-def to_cql2(expr: MetaInstance) -> Any:
+def to_cql2(expr: MetaInstance, runtime_params: Mapping[str, Any] | None = None) -> Any:
     """Compile one `Expression` node to its CQL2-JSON value (a `dict` predicate/property, or a bare JSON literal).
 
-    Raises `UnsupportedExpressionError` for anything `constraint_eval.evaluate_expression` cannot evaluate.
+    `runtime_params` maps a run-time parameter name (`PARAMETER Name`) to its CQL2 operand, e.g. a scale parameter
+    to `{"sysId": "viz.sd"}`; any other run-time parameter is unsupported. Raises `UnsupportedExpressionError` for
+    anything `constraint_eval.evaluate_expression` cannot evaluate.
     """
     qualified = expr._qualified_class
     if qualified.endswith("CompoundExpr"):
-        return _compile_compound(expr)
+        return _compile_compound(expr, runtime_params)
     if qualified.endswith("UnaryExpr"):
-        return _compile_unary(expr)
+        return _compile_unary(expr, runtime_params)
+    if qualified.endswith("RuntimeParamRef"):
+        name = getattr(expr, "RuntimeParam", None)
+        if runtime_params is None or name not in runtime_params:
+            raise UnsupportedExpressionError(f"run-time parameter {name!r} has no CQL2 counterpart here")
+        return runtime_params[name]
     if qualified.endswith("PathOrInspFactor"):
         return _compile_path_factor(expr)
     if qualified.endswith("Constant"):
@@ -64,31 +72,35 @@ def to_cql2(expr: MetaInstance) -> Any:
     )
 
 
-def _compile_compound(expr: MetaInstance) -> dict[str, Any]:
+def _compile_compound(expr: MetaInstance, runtime_params: Mapping[str, Any] | None) -> dict[str, Any]:
     op = expr.Operation
     subs = expr.SubExpressions
+
+    def sub_cql2(sub: MetaInstance) -> Any:
+        return to_cql2(sub, runtime_params)
+
     if op in _RELATIONAL_OPS:
         if len(subs) != 2:
             raise UnsupportedExpressionError(f"relational operator {op!r} needs exactly 2 operands, got {len(subs)}")
-        return {"op": _RELATIONAL_OPS[op], "args": [to_cql2(subs[0]), to_cql2(subs[1])]}
+        return {"op": _RELATIONAL_OPS[op], "args": [sub_cql2(subs[0]), sub_cql2(subs[1])]}
     if op == "And":
-        return {"op": "and", "args": [to_cql2(sub) for sub in subs]}
+        return {"op": "and", "args": [sub_cql2(sub) for sub in subs]}
     if op == "Or":
-        return {"op": "or", "args": [to_cql2(sub) for sub in subs]}
+        return {"op": "or", "args": [sub_cql2(sub) for sub in subs]}
     if op == "Implication":
         # CQL2 has no direct implication operator - `A => B` == `NOT A OR B`.
         if len(subs) != 2:
             raise UnsupportedExpressionError("implication needs exactly 2 operands")
-        return {"op": "or", "args": [{"op": "not", "args": [to_cql2(subs[0])]}, to_cql2(subs[1])]}
+        return {"op": "or", "args": [{"op": "not", "args": [sub_cql2(subs[0])]}, sub_cql2(subs[1])]}
     raise UnsupportedExpressionError(
         f"operator {op!r} needs numeric-domain context beyond boolean constraint evaluation",
     )
 
 
-def _compile_unary(expr: MetaInstance) -> dict[str, Any]:
+def _compile_unary(expr: MetaInstance, runtime_params: Mapping[str, Any] | None) -> dict[str, Any]:
     op = expr.Operation
     if op == "Not":
-        return {"op": "not", "args": [to_cql2(expr.SubExpression)]}
+        return {"op": "not", "args": [to_cql2(expr.SubExpression, runtime_params)]}
     if op == "Defined":
         sub = expr.SubExpression
         if sub is None or not sub._qualified_class.endswith("PathOrInspFactor"):

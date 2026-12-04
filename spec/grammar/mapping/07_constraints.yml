@@ -238,6 +238,17 @@ factor:
         consumer's existing "unrecognized Expression node -> unsupported"
         fallback now correctly rejects this construct instead of
         misreading it.
+    PARAMETER:
+      target: IlisMeta16.ModelData.RuntimeParamRef
+      note: >
+        Alt5 (`PARAMETER (Name DOT)? Name`, eCH-0031 V2.1.0 3.13 Factor,
+        3.11 run-time parameters). `RuntimeParam` is the last Name, set by
+        `InterlisModelBuilder._set_runtime_param_ref`; the optional model
+        qualifier has no slot on RuntimeParamRef and is dropped. Without
+        this branch the generic fallback found no child rule to sweep and
+        returned None, so a drawing rule such as
+        `WHERE PARAMETER ScaleDenominator < 5000` (3.16) built a relation
+        with a missing operand.
   attribute_bindings:
     _dispatch:
       source:

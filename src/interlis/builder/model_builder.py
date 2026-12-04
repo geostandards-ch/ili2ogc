@@ -950,6 +950,8 @@ class InterlisModelBuilder(
                     self._set_defined_subexpression(instance, ctx)
                 if rule_name == "factor" and token_or_rule == "INTERLIS":
                     self._set_predefined_function_call(instance, ctx)
+                if rule_name == "factor" and token_or_rule == "PARAMETER":
+                    self._set_runtime_param_ref(instance, ctx)
             return instance
 
         # No when_present branch matched: plain pass-through. The rule's attribute_bindings describe the matched
@@ -1631,6 +1633,12 @@ class InterlisModelBuilder(
             return
         instance.Function = f"INTERLIS.{name_token.getText()}"
         instance.Arguments = [a for a in (self.visit(arg) for arg in ctx.argument()) if a is not None]
+
+    def _set_runtime_param_ref(self, instance: MetaInstance, ctx: ParserRuleContext) -> None:
+        """Set `RuntimeParamRef.RuntimeParam` for `PARAMETER [Model.]Name` (`factor` alt5): the last Name."""
+        names = ctx.Name()
+        if names:
+            instance.RuntimeParam = names[-1].getText()
 
     def _qualify_name(self, name: str) -> str:
         parts = [getattr(inst, "Name", None) for inst in self._parent_stack if getattr(inst, "Name", None)]
