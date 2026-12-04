@@ -129,7 +129,6 @@ def _compile_constant(expr: MetaInstance) -> Any:
     return value
 
 
-
 def cql2_unsupported_reason(constraint: MetaInstance) -> str | None:
     """Why `constraint_to_cql2(constraint)` would raise, or `None` if it is in scope.
 
