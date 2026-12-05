@@ -125,6 +125,10 @@ REGISTRY: dict[str, tuple[str, str]] = {
         "a geometry is left out: its coordinate domain and its ancestors carry no !!@CRS (a CRS is never guessed)",
     ),
     "CRS-ANNOTATION-INVALID": ("C", "a domain's !!@CRS value is not EPSG:<digits> - no CRS is assumed"),
+    "CRS-REFSYS-ANNOTATION-CONFLICT": (
+        "B",
+        "a domain's REFSYS and its !!@CRS name different EPSG codes - the REFSYS clause is used",
+    ),
     "CRS-ANNOTATION-DUPLICATE": ("C", "a domain carries several !!@CRS annotations - no CRS is assumed"),
     "CRS-ANNOTATION-DISTANT": ("C", "a !!@CRS sits several lines above its domain (comments or blank lines between)"),
     "CRS-DEFAULT-APPLIED": ("C", "a domain declares no !!@CRS: the CRS given with --crs was used instead"),
@@ -160,6 +164,18 @@ REGISTRY: dict[str, tuple[str, str]] = {
     "BUILD-IMPORT-INDIRECT": (
         "C",
         "a name qualified with a model its MODEL does not import (only imported indirectly) - add the IMPORTS",
+    ),
+    "BUILD-ILI-VERSION-MIXED": (
+        "C",
+        "a model imports a model found only in another INTERLIS version (2.3 vs 2.4) - ili2c refuses the mixture",
+    ),
+    "XTF-ILI-VERSION-MIXED": (
+        "C",
+        "a transfer encoded in one INTERLIS version (2.3/2.4) validated against a model of the other",
+    ),
+    "XTF-HEADER-MODEL-VERSION": (
+        "C",
+        "the model VERSION an XTF 2.3 header names is not in --repo; another version of the model is used",
     ),
     "BUILD-TRANSLATION-BASE-MISSING": (
         "C",

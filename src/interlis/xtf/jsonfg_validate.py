@@ -12,6 +12,7 @@ from interlis.builder.repository import ModelRepository
 from interlis.convert.geometry_kinds import geometry_types
 from interlis.convert.jsonfg import geometry_coord_type
 from interlis.convert.jsonschema import (
+    SURFACE_BOUNDARY_SUFFIX,
     class_schema_keys,
     convertible_roots,
     inherited_topic_classes,
@@ -28,6 +29,7 @@ from interlis.xtf.schema import (
     attributes_of,
     coord_axes,
     home_symbol_table,
+    line_attribute_structure,
     reference_external_status,
     resolve_attribute,
     restriction_candidates,
@@ -45,6 +47,14 @@ class _GeometryAttr:
     types: frozenset[str]
     mandatory: bool
     coord_type: MetaInstance | None
+
+
+def _holds_line_attributes(name: str, members: dict[str, ResolvedAttribute]) -> bool:
+    """`name` is the `<Surface>_SurfaceBoundary` property of a member surface with INTERLIS 2.3 LINE ATTRIBUTES."""
+    surface = (
+        members.get(name.removesuffix(SURFACE_BOUNDARY_SUFFIX)) if name.endswith(SURFACE_BOUNDARY_SUFFIX) else None
+    )
+    return surface is not None and line_attribute_structure(surface.type_instance) is not None
 
 
 @dataclass
@@ -251,7 +261,7 @@ class _JsonFgValidator:
         found += [
             issue(name, f"[properties] {name!r} is not an attribute of the class", "warning")
             for name in properties
-            if name not in info.members
+            if name not in info.members and not _holds_line_attributes(name, info.members)
         ]
         geometry_issues, placed = self._geometry(info, feature, collection, properties, issue)
         return found + geometry_issues, placed

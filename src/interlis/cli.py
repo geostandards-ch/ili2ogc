@@ -11,6 +11,7 @@ import importlib.resources
 import json
 import sys
 import warnings
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from typing import Any
 
 from interlis.builder.forward_refs import SymbolTable
 from interlis.builder.model_builder import InterlisModelBuilder
-from interlis.builder.repository import ModelRepository
+from interlis.builder.repository import ModelRepository, namespace_models
 from interlis.cli_style import ExitCode, use_color
 from interlis.cli_style import error as _error
 from interlis.cli_style import warn as _warn
@@ -38,6 +39,7 @@ from interlis.convert.translation import (
     rename_json_schema,
     rename_sql_ddl,
 )
+from interlis.diagnostic_ids import REGISTRY
 from interlis.diagnostics import (
     Diagnostic,
     DiagnosticBag,
@@ -50,11 +52,11 @@ from interlis.diagnostics import (
     similar_rules,
 )
 from interlis.metamodel.instance import MetaInstance
-from interlis.runtime.parse import meta_attribute_comments_in_file, parse_file
+from interlis.runtime.parse import ili_version, meta_attribute_comments_in_file, parse_file, read_ili_text
 from interlis.xtf.crs import fallback_crs
 from interlis.xtf.jsonfg_validate import validate_jsonfg
 from interlis.xtf.model_resolution import header_completeness, header_model_lookup, root_model_names
-from interlis.xtf.parse import is_incremental, iter_objects, parse_xtf, read_skeleton
+from interlis.xtf.parse import is_incremental, iter_objects, model_namespaces, parse_xtf, read_skeleton
 from interlis.xtf.validate import validate_stream, validate_transfer
 
 _DEV_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -82,6 +84,18 @@ def open_builder(repository: ModelRepository | None) -> InterlisModelBuilder:
     """
     with _resource_dirs() as (mappings_dir, spec_dir):
         return InterlisModelBuilder(mappings_dir, spec_dir, repository=repository)
+
+
+def _build_reporting_input_problems(builder: InterlisModelBuilder, tree, *, quiet: bool = False) -> None:
+    """Build `tree` without the builder's spec-gap noise, but print its input problems (class C, e.g. an import)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        builder.build(tree)
+    if quiet:
+        return
+    for diagnostic in builder_warnings_to_diagnostics(caught):
+        if REGISTRY[diagnostic.rule][0] == "C":
+            _warn(f"[{diagnostic.rule}] {diagnostic.message}")
 
 
 def _tool_version() -> str:
@@ -649,11 +663,19 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
     transfer = read_skeleton(xtf_path) if args.stream else parse_xtf(xtf_path)
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
+    if repository is not None:
+        repository.expect_transfer(transfer.ili_version, {m.name: m.version for m in transfer.models if m.version})
 
     resolved = _resolve_schema_model_path(xtf_path, transfer, args, repository)
     if isinstance(resolved, ExitCode):
         return resolved
     model_path, root_model_name = resolved
+    model_language = ili_version(read_ili_text(model_path))
+    if transfer.ili_version and model_language and model_language != transfer.ili_version and not args.quiet:
+        _warn(
+            f"[XTF-ILI-VERSION-MIXED] {xtf_path.name} is encoded in INTERLIS {transfer.ili_version}, its model "
+            f"{model_path.name} is INTERLIS {model_language} - neither reference manual defines that encoding"
+        )
 
     tree, syntax_errors = parse_file(model_path)
     if syntax_errors:
@@ -663,9 +685,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         return ExitCode.INVALID
 
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     if repository is not None and root_model_name is not None:
         # Avoids rebuilding the root model when header_completeness() checks it.
@@ -683,6 +703,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
             f"{len(header_status) - len(incomplete)}/{len(header_status)} resolved"
         )
         for s in incomplete:
+            if s.status == "other_version":
+                print(
+                    f"  [XTF-HEADER-MODEL-VERSION] {s.name} VERSION={s.version!r} not in --repo, "
+                    f"validated against VERSION={s.found_version!r}"
+                )
+                continue
             label = {"missing": "not in --repo", "indexed_but_failed": "found but failed to build"}[s.status]
             print(f"  [{label}] {s.name} VERSION={s.version!r} URI={s.uri!r}")
         print()
@@ -776,9 +802,7 @@ def cmd_validate_jsonfg(args: argparse.Namespace) -> int:
         return ExitCode.INVALID
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
     issues = validate_jsonfg(
         document,
         symbol_table=builder.symbol_table,
@@ -1129,9 +1153,7 @@ def cmd_write_xtf(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     candidate_views = [
         inst
@@ -1221,9 +1243,7 @@ def cmd_convert_sld(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     graphics = [
         inst
@@ -1317,9 +1337,7 @@ def cmd_convert_cql2(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     roots = [
         inst
@@ -1890,7 +1908,27 @@ def main(argv: list[str] | None = None) -> int:
             f"warning: 'interlis {args.command}' is deprecated, use 'interlis {_DEPRECATED_COMMANDS[args.command]}'",
             file=sys.stderr,
         )
-    return args.func(args)
+    with model_namespaces(_namespace_lookup(args)):
+        return args.func(args)
+
+
+def _namespace_lookup(args: argparse.Namespace) -> Callable[[str], str | None]:
+    """The model of an `XMLNS` namespace, from the `--repo` directories and `--model` file, scanned on first need."""
+    paths = [Path(d) for d in getattr(args, "repo", None) or []]
+    model = getattr(args, "model", None)
+    if isinstance(model, str) and model.endswith(".ili"):
+        paths.append(Path(model))
+    table: dict[str, str] | None = None
+
+    def lookup(uri: str) -> str | None:
+        nonlocal table
+        if uri.startswith(("http://www.interlis.ch/xtf/2.4/", "http://www.interlis.ch/geometry/")):
+            return None  # the fixed rule or a predefined namespace: no scan needed
+        if table is None:
+            table = namespace_models(paths)
+        return table.get(uri)
+
+    return lookup
 
 
 if __name__ == "__main__":

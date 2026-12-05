@@ -27,6 +27,8 @@ from interlis.xtf.schema import (
     enum_values,
     is_integer_range,
     is_structure,
+    line_allows_arcs,
+    line_attribute_structure,
     nested_class,
     reference_external_status,
     reference_target_class,
@@ -36,6 +38,8 @@ from interlis.xtf.schema import (
 )
 
 _MAX_INLINE_DEPTH = 8
+# Suffix of the property holding an INTERLIS 2.3 surface's line attributes, next to the surface itself.
+SURFACE_BOUNDARY_SUFFIX = "_SurfaceBoundary"
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
 
@@ -419,6 +423,33 @@ def _attribute_schema(
     return schema
 
 
+def _surface_boundary_schema(
+    line_type: MetaInstance, structure: MetaInstance, ref_keys: dict[int, str], symbol_table: SymbolTable | None
+) -> dict[str, Any]:
+    """A surface's line attributes as RM23's `SurfaceBoundary {Lines: LIST OF SurfaceEdge {Geometry, LineAttrs}}`."""
+    edge = {
+        "type": "object",
+        "properties": {
+            "Geometry": {"format": "geometry-any" if line_allows_arcs(line_type) else "geometry-linestring"},
+            "LineAttrs": _class_ref_or_marker(structure, ref_keys, symbol_table),
+        },
+        "required": ["Geometry", "LineAttrs"],
+        "additionalProperties": False,
+    }
+    boundary = {
+        "type": "object",
+        "properties": {"Lines": {"type": "array", "minItems": 1, "items": edge}},
+        "required": ["Lines"],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "array",
+        "minItems": 1,
+        "items": boundary,
+        "description": "LINE ATTRIBUTES of each boundary edge (outer boundary first)",
+    }
+
+
 def _discover_classes(roots: list[MetaInstance], symbol_table: SymbolTable | None = None) -> dict[int, MetaInstance]:
     """BFS over every Class reachable from `roots` via structure/BAG/LIST attributes, deduplicated by identity.
 
@@ -444,6 +475,9 @@ def _discover_classes(roots: list[MetaInstance], symbol_table: SymbolTable | Non
         for attr in attributes_of(cls).values():
             resolved = resolve_attribute(attr)
             if feature and geometry_format(resolved.type_kind, resolved.type_instance, feature_level=True):
+                structure = line_attribute_structure(resolved.type_instance)
+                if structure is not None and id(structure) not in found:
+                    queue.append(structure)
                 continue
             nested = nested_class(resolved)
             if nested is not None and id(nested) not in found:
@@ -546,6 +580,13 @@ def class_to_json_schema(
                 properties[name]["format"] = fmt
         if resolved.mandatory:
             required.append(name)
+        structure = line_attribute_structure(resolved.type_instance) if is_feature else None
+        if structure is not None:
+            properties[name + SURFACE_BOUNDARY_SUFFIX] = _surface_boundary_schema(
+                resolved.type_instance, structure, ref_keys, symbol_table
+            )
+            if resolved.mandatory:
+                required.append(name + SURFACE_BOUNDARY_SUFFIX)
     if is_feature:
         direct = {name: resolve_attribute(attr) for name, attr in members.items() if name in properties}
         for name, role in temporal_roles(direct).items():

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin
 
-from interlis.runtime.parse import read_ili_text
+from interlis.runtime.parse import ili_version, read_ili_text
 
 from .repository import ModelRepository
 
@@ -36,8 +36,8 @@ class _Wanted:
 
 
 def _ili_language(text: str) -> str | None:
-    match = re.search(r"^\s*INTERLIS\s+2\.(\d)\s*;", text, re.M)
-    return f"ili2_{match.group(1)}" if match else None
+    version = ili_version(text)
+    return f"ili{version.replace('.', '_')}" if version else None
 
 
 def _imports(text: str) -> list[str]:

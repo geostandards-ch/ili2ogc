@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from interlis.runtime.parse import read_ili_text
+from interlis.runtime.parse import ili_version, read_ili_text
 
 from .identifiers import BASKET_COLUMN, OID_COLUMN, SEQUENCE, _truncate_identifier
 from .model import Table
@@ -217,7 +217,6 @@ def basket_column_ddl(table: Table, *, gpkg: bool) -> list[str]:
     return [*lines, tid] if table.has_tid else lines
 
 
-_ILI_VERSION_RE = re.compile(r"INTERLIS\s+(2\.\d)\s*;")
 _MODEL_RE = re.compile(r"\b(?:TYPE\s+|REFSYSTEM\s+|SYMBOLOGY\s+)?MODEL\s+(\w+)")
 _IMPORTS_RE = re.compile(r"\bIMPORTS\s+([^;]+);")
 
@@ -226,7 +225,6 @@ def model_file(path: Path) -> IliModelFile:
     """A `.ili` file as ili2db records it: each declared model with `{ <its imports>}`."""
     content = read_ili_text(path)
     code = re.sub(r"!!.*", "", re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL))
-    version = _ILI_VERSION_RE.search(code)
     starts = [(m.start(), m.group(1)) for m in _MODEL_RE.finditer(code)]
     names = []
     for index, (start, name) in enumerate(starts):
@@ -238,4 +236,4 @@ def model_file(path: Path) -> IliModelFile:
             if imported and imported != "UNQUALIFIED"
         ]
         names.append(f"{name}{{ {' '.join(imports)}}}" if imports else name)
-    return IliModelFile(path.name, version.group(1) if version else "2.3", " ".join(names), content)
+    return IliModelFile(path.name, ili_version(content) or "2.3", " ".join(names), content)
