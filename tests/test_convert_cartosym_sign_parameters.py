@@ -79,9 +79,10 @@ def test_a_literal_angle_turns_the_other_way():
 
 def test_an_attribute_angle_keeps_its_unit_and_sense():
     attrs = _angle_attributes()
-    assert clockwise_degrees({"property": "Deg"}, attrs) == {"op": "*", "args": [{"property": "Deg"}, -1.0]}
+    assert clockwise_degrees({"property": "Deg"}, attrs) == {"op": "-", "args": [360, {"property": "Deg"}]}
     assert clockwise_degrees({"property": "DegClockwise"}, attrs) == {"property": "DegClockwise"}
-    assert clockwise_degrees({"property": "Grad"}, attrs) == {"op": "*", "args": [{"property": "Grad"}, -0.9]}
+    grad = {"op": "*", "args": [{"property": "Grad"}, 0.9]}
+    assert clockwise_degrees({"property": "Grad"}, attrs) == {"op": "-", "args": [360, grad]}
 
 
 def test_a_literal_text_rotation_is_written_clockwise(tmp_path, library):

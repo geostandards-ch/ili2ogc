@@ -92,7 +92,7 @@ def test_surface_sign_where_clause_compiles_to_a_cql2_selector():
 def test_text_sign_txt_and_rotation_attribute_paths_become_property_refs():
     """`Txt`/`Rotation` read attributes on the pycartosym model, both written via `write_sld`'s workaround.
 
-    The signature angle is counterclockwise, `se:Rotation` clockwise: the rotation is `-1 x NamOri`.
+    The signature angle is counterclockwise, `se:Rotation` clockwise: the rotation is `360 - NamOri`.
 
     `Transform2D.orientation` accepts a `PropertyRef` at the model level
     (coerced by pydantic), but pycartosym's SLD writer's own angle
@@ -111,14 +111,14 @@ def test_text_sign_txt_and_rotation_attribute_paths_become_property_refs():
     # a raw dict there (no `str` match to coerce against), unlike
     # `transform.orientation` (typed with `PropertyRef` in its union).
     assert graphic.text == {"property": "Street"}
-    assert graphic.transform.orientation.model_dump() == {"op": "*", "args": [{"property": "NamOri"}, -1.0]}
+    assert graphic.transform.orientation.model_dump() == {"op": "-", "args": [360, {"property": "NamOri"}]}
 
     xml = _write(styling_rule)
     assert "<se:TextSymbolizer>" in xml
     assert "<ogc:PropertyName>Street</ogc:PropertyName>" in xml
     assert (
-        '<se:Rotation><ogc:Function name="Mul"><ogc:PropertyName>NamOri</ogc:PropertyName>'
-        "<ogc:Literal>-1</ogc:Literal></ogc:Function></se:Rotation>"
+        '<se:Rotation><ogc:Function name="Sub"><ogc:Literal>360</ogc:Literal>'
+        "<ogc:PropertyName>NamOri</ogc:PropertyName></ogc:Function></se:Rotation>"
     ) in xml
 
 
