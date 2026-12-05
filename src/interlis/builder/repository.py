@@ -5,11 +5,20 @@ never become ambiguous between unrelated models; only fully qualified names cros
 """
 
 import re
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from interlis.builder.errors import BuildError
-from interlis.runtime.parse import meta_attribute_comments, meta_attribute_comments_in_file, parse_file, parse_text
+from interlis.runtime.parse import (
+    ili_version,
+    meta_attribute_comments,
+    meta_attribute_comments_in_file,
+    parse_file,
+    parse_text,
+)
 
 # `CONTRACTED? (TYPE | REFSYSTEM | SYMBOLOGY)? MODEL Name`: MODEL is always directly followed by the Name,
 # whatever optional keyword precedes it.
@@ -49,24 +58,34 @@ _BUILTIN_SOURCES = {"INTERLIS": _PREDEFINED_INTERLIS_SOURCE}
 
 
 class ModelRepository:
-    """Index a set of directories by declared MODEL/REFSYSTEM name, via a text scan (not a full parse).
+    """Index a set of directories by declared MODEL/REFSYSTEM name and INTERLIS version, via a text scan.
 
-    The declared name cannot be taken from the file name, which may differ from it.
+    The declared name cannot be taken from the file name, which may differ from it. A model published in both
+    INTERLIS 2.3 and 2.4 (e.g. `StandardSymbology`) is imported in the version of the importing file.
     """
 
     def __init__(self, search_dirs: list[Path]):
         self._index: dict[str, Path] = {}
+        # model name -> {INTERLIS version: path}; first found wins per version
+        self._variants: dict[str, dict[str | None, Path]] = {}
         for directory in search_dirs:
             for path in sorted(Path(directory).glob("*.ili")):
                 try:
                     text = path.read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
+                version = ili_version(text)
                 for match in _MODEL_NAME_RE.finditer(_strip_strings_and_comments(text)):
                     # first found wins: a text-scan false positive must not overwrite a correct entry
                     self._index.setdefault(match.group(1), path)
-        # model name -> SymbolTable (possibly still being built), or None if not found/failed (never retried)
-        self._cache: dict[str, Any] = {}
+                    self._variants.setdefault(match.group(1), {}).setdefault(version, path)
+        # (model name, file) -> SymbolTable (possibly still being built), or None if failed (never retried)
+        self._cache: dict[tuple[str, Path | None], Any] = {}
+        self._prebuilt: dict[str, Any] = {}
+        # INTERLIS version of each file being built, innermost last; the root's is kept for lookups after the build.
+        self._versions: list[str | None] = []
+        self._root_version: str | None = None
+        self._reported_mixes: set[tuple[str | None, str]] = set()
         # Reverse of `_index`, built lazily: avoids O(index) stat calls per built model.
         self._names_by_path: dict[Path, list[str]] | None = None
         # Names actually asked for, as opposed to cached only because a sibling model of the same file was built.
@@ -74,8 +93,41 @@ class ModelRepository:
         self._make_sub_builder = None  # injected by InterlisModelBuilder
 
     def path_for(self, model_name: str) -> Path | None:
-        """Return the indexed `.ili` path for a MODEL/REFSYSTEM name, or None (predefined or absent from `--repo`)."""
-        return self._index.get(model_name)
+        """Return the indexed `.ili` path for a MODEL/REFSYSTEM name, or None (predefined or absent from `--repo`).
+
+        Among versions, the one of the file being built (else of the root build) is preferred.
+        """
+        variants = self._variants.get(model_name)
+        if not variants:
+            return None
+        return variants.get(self._wanted_version(), self._index[model_name])
+
+    @contextmanager
+    def building(self, version: str | None) -> Iterator[None]:
+        """Mark a file of INTERLIS `version` as being built: its IMPORTS resolve to models of that version."""
+        if not self._versions:
+            self._root_version = version
+        self._versions.append(version)
+        try:
+            yield
+        finally:
+            self._versions.pop()
+
+    def _wanted_version(self) -> str | None:
+        return self._versions[-1] if self._versions else self._root_version
+
+    def _warn_if_mixed(self, model_name: str, path: Path) -> None:
+        """Warn when a model is imported from a file of another INTERLIS version than the importing one."""
+        wanted = self._wanted_version()
+        found = next((v for v, p in self._variants.get(model_name, {}).items() if p == path), None)
+        if wanted is None or found is None or wanted == found or (wanted, model_name) in self._reported_mixes:
+            return
+        self._reported_mixes.add((wanted, model_name))
+        warnings.warn(
+            f"[BUILD-ILI-VERSION-MIXED] an INTERLIS {wanted} model imports MODEL {model_name}, found only in "
+            f"INTERLIS {found} ({path.name}) - ili2c compiles only models of one language version",
+            stacklevel=2,
+        )
 
     def declared_model_names(self, path: Path) -> list[str]:
         """Every MODEL/REFSYSTEM name indexed to `path`, in declaration order.
@@ -85,14 +137,15 @@ class ModelRepository:
         """
         if self._names_by_path is None:
             by_path: dict[Path, list[str]] = {}
-            for name, indexed in self._index.items():
-                by_path.setdefault(indexed.resolve(), []).append(name)
+            for name, variants in self._variants.items():
+                for indexed in variants.values():
+                    by_path.setdefault(indexed.resolve(), []).append(name)
             self._names_by_path = by_path
         return self._names_by_path.get(path.resolve(), [])
 
     def register_prebuilt(self, model_name: str, symbol_table) -> None:
         """Register an already-built model (e.g. a root model) in the resolution cache, to avoid rebuilding it."""
-        self._cache[model_name] = symbol_table
+        self._prebuilt[model_name] = symbol_table
         self._requested.add(model_name)
 
     def availability(self, model_name: str) -> str:
@@ -102,7 +155,7 @@ class ModelRepository:
         """
         if model_name in _BUILTIN_SOURCES:
             return "builtin"
-        if model_name not in self._index and model_name not in self._cache:
+        if model_name not in self._variants and model_name not in self._prebuilt:
             return "missing"
         table = self._get_table(model_name)
         return "available" if table is not None else "indexed_but_failed"
@@ -155,7 +208,9 @@ class ModelRepository:
 
     def loaded_models(self) -> dict[str, Any]:
         """Return `{model name: SymbolTable}` for every imported model a `build()` actually pulled in."""
-        return {name: table for name, table in self._cache.items() if table is not None and name in self._requested}
+        loaded = {name: table for (name, _), table in self._cache.items() if table is not None}
+        loaded.update(self._prebuilt)
+        return {name: table for name, table in loaded.items() if table is not None and name in self._requested}
 
     def _get_table(self, model_name: str):
         """Build (or return the cached) SymbolTable for `model_name`.
@@ -164,42 +219,48 @@ class ModelRepository:
         MetaAttributes (e.g. a domain's `!!@CRS=...`) are captured.
         """
         self._requested.add(model_name)
-        if model_name in self._cache:
-            return self._cache[model_name]
+        if model_name in self._prebuilt:
+            return self._prebuilt[model_name]
         sibling_names: list[str] = []
+        path: Path | None = None
         if model_name in _BUILTIN_SOURCES:
+            if (model_name, None) in self._cache:
+                return self._cache[(model_name, None)]
             source = _BUILTIN_SOURCES[model_name]
             tree, syntax_errors = parse_text(source)
             meta_attributes = meta_attribute_comments(source)
         else:
-            path = self._index.get(model_name)
+            path = self.path_for(model_name)
             if path is None:
-                self._cache[model_name] = None
                 return None
+            path = path.resolve()
+            self._warn_if_mixed(model_name, path)
+            if (model_name, path) in self._cache:
+                return self._cache[(model_name, path)]
             # One build populates every model the file declares, so they must share its table; two builds would
             # yield non-identical instances that an EXTENDS/REFERENCE TO resolved through one cannot find in the other.
             sibling_names = self.declared_model_names(path)
             for sibling in sibling_names:
-                if sibling in self._cache:
-                    self._cache[model_name] = self._cache[sibling]
-                    return self._cache[sibling]
+                if (sibling, path) in self._cache:
+                    self._cache[(model_name, path)] = self._cache[(sibling, path)]
+                    return self._cache[(sibling, path)]
             tree, syntax_errors = parse_file(path)
             meta_attributes = meta_attribute_comments_in_file(path)
         if syntax_errors or self._make_sub_builder is None:
-            self._cache[model_name] = None
+            self._cache[(model_name, path)] = None
             return None
         builder = self._make_sub_builder()
         # Anti-cycle guard: cache the still-empty table before `build()` so a circular import finds it instead of
         # reloading the same file endlessly.
         for name in {model_name, *sibling_names}:
-            self._cache[name] = builder.symbol_table
+            self._cache[(name, path)] = builder.symbol_table
         try:
             result = builder.build(tree, meta_attributes=meta_attributes)
         except BuildError:
             # Same policy as a syntax error: an imported model that fails to build degrades to None (as if absent)
             # rather than crashing the root build, and is never retried.
             for name in {model_name, *sibling_names}:
-                self._cache[name] = None
+                self._cache[(name, path)] = None
             return None
         if model_name in _BUILTIN_SOURCES:
             # Restore the real model name over the internal one (see _PREDEFINED_INTERLIS_SOURCE) in the instance

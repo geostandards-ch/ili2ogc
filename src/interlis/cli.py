@@ -38,6 +38,7 @@ from interlis.convert.translation import (
     rename_json_schema,
     rename_sql_ddl,
 )
+from interlis.diagnostic_ids import REGISTRY
 from interlis.diagnostics import (
     Diagnostic,
     DiagnosticBag,
@@ -82,6 +83,18 @@ def open_builder(repository: ModelRepository | None) -> InterlisModelBuilder:
     """
     with _resource_dirs() as (mappings_dir, spec_dir):
         return InterlisModelBuilder(mappings_dir, spec_dir, repository=repository)
+
+
+def _build_reporting_input_problems(builder: InterlisModelBuilder, tree, *, quiet: bool = False) -> None:
+    """Build `tree` without the builder's spec-gap noise, but print its input problems (class C, e.g. an import)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        builder.build(tree)
+    if quiet:
+        return
+    for diagnostic in builder_warnings_to_diagnostics(caught):
+        if REGISTRY[diagnostic.rule][0] == "C":
+            _warn(f"[{diagnostic.rule}] {diagnostic.message}")
 
 
 def _tool_version() -> str:
@@ -663,9 +676,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         return ExitCode.INVALID
 
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     if repository is not None and root_model_name is not None:
         # Avoids rebuilding the root model when header_completeness() checks it.
@@ -776,9 +787,7 @@ def cmd_validate_jsonfg(args: argparse.Namespace) -> int:
         return ExitCode.INVALID
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
     issues = validate_jsonfg(
         document,
         symbol_table=builder.symbol_table,
@@ -1129,9 +1138,7 @@ def cmd_write_xtf(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     candidate_views = [
         inst
@@ -1221,9 +1228,7 @@ def cmd_convert_sld(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     graphics = [
         inst
@@ -1317,9 +1322,7 @@ def cmd_convert_cql2(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     roots = [
         inst

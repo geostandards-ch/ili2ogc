@@ -161,6 +161,10 @@ REGISTRY: dict[str, tuple[str, str]] = {
         "C",
         "a name qualified with a model its MODEL does not import (only imported indirectly) - add the IMPORTS",
     ),
+    "BUILD-ILI-VERSION-MIXED": (
+        "C",
+        "a model imports a model found only in another INTERLIS version (2.3 vs 2.4) - ili2c refuses the mixture",
+    ),
     "BUILD-TRANSLATION-BASE-MISSING": (
         "C",
         "a TRANSLATION OF base model did not resolve - provide its directory via --repo",

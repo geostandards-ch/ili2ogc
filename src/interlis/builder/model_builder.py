@@ -119,8 +119,10 @@ class InterlisModelBuilder(
         """
         self._pending_meta_attributes = sorted(meta_attributes or [], key=lambda triple: triple[0])
         self._meta_attribute_index = 0
-        result = self.visit(tree)
-        self.forward_refs.resolve_all(repository=self.repository)
+        version_token = tree.Dec() if hasattr(tree, "Dec") else None
+        with self.repository.building(version_token.getText() if version_token is not None else None):
+            result = self.visit(tree)
+            self.forward_refs.resolve_all(repository=self.repository)
         self._apply_pending_mandatory_overrides()
         self._apply_pending_view_all_of()
         self._apply_pending_view_bare_attr_types()

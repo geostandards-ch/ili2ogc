@@ -67,6 +67,12 @@ _SIGNED = frozenset((InterlisLexer.Number, InterlisLexer.Dec, InterlisLexer.Floa
 _VERSION_RE = re.compile(r"^\s*(?:!![^\n]*\n\s*|/\*.*?\*/\s*)*INTERLIS\s+(\d\.\d)", re.S)
 
 
+def ili_version(text: str) -> str | None:
+    """The INTERLIS language version a model file declares (`"2.3"`, `"2.4"`), or None."""
+    match = _VERSION_RE.match(text)
+    return match.group(1) if match else None
+
+
 class _TokenSource:
     """The lexer's tokens with the two context-dependent rules a plain lexer cannot apply.
 
@@ -103,8 +109,7 @@ class _TokenSource:
 
 def _parse_stream(stream):
     lexer = InterlisLexer(stream)
-    version = _VERSION_RE.match(str(stream))
-    tokens = CommonTokenStream(_TokenSource(lexer, version.group(1) if version else None))
+    tokens = CommonTokenStream(_TokenSource(lexer, ili_version(str(stream))))
     parser = InterlisParser(tokens)
 
     collector = SyntaxErrorCollector()
