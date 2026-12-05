@@ -303,7 +303,7 @@ class InterlisModelBuilder(
         if rule_name == "modeldef":
             names = ctx.Name()
             self.forward_refs.current_model = names[0].getText() if names else None
-            self._register_unqualified_imports(ctx)
+            self._register_imports(ctx)
 
         instance = self.registry.new_instance(entry.target)
         instance._source_ctx = ctx
@@ -391,21 +391,33 @@ class InterlisModelBuilder(
         if forms:
             instance.LineForm = forms
 
-    def _register_unqualified_imports(self, ctx: ParserRuleContext) -> None:
-        """Record which `IMPORTS` names are prefixed with `UNQUALIFIED` in `symbol_table.unqualified_imports`.
+    def _register_imports(self, ctx: ParserRuleContext) -> None:
+        """Record a MODEL's `IMPORTS` in `symbol_table.imports`, and the `UNQUALIFIED` ones in `unqualified_imports`.
 
-        `Import` has no attribute for it; the keyword always precedes the name it modifies, so a positional walk works.
+        `Import` has no attribute for `UNQUALIFIED`; the keyword always precedes the name it modifies, so a
+        positional walk over the `IMPORTS ... ;` clauses reads both.
         """
-        if not ca.has_accessor(ctx, "UNQUALIFIED"):
-            return
-        children = list(ctx.children or [])
-        for node in ca.call_list(ctx, "UNQUALIFIED"):
-            idx = children.index(node)
-            if idx + 1 < len(children):
-                nxt = children[idx + 1]
-                if isinstance(nxt, TerminalNode):
-                    model = self.forward_refs.current_model or ""
-                    self.symbol_table.unqualified_imports.setdefault(model, []).append(nxt.getText())
+        model = self.forward_refs.current_model or ""
+        self.symbol_table.imports.setdefault(model, set())
+        in_imports = unqualified = False
+        for child in ctx.children or []:
+            if not isinstance(child, TerminalNode):
+                in_imports = False
+                continue
+            token = self.parser_symbolic_names[child.symbol.type]
+            if token == "IMPORTS":
+                in_imports = True
+            elif not in_imports or token == "COMMA":
+                continue
+            elif token == "SEMI":
+                in_imports = False
+            elif token == "UNQUALIFIED":
+                unqualified = True
+            else:
+                self.symbol_table.imports[model].add(child.getText())
+                if unqualified:
+                    self.symbol_table.unqualified_imports.setdefault(model, []).append(child.getText())
+                unqualified = False
 
     def _build_multi_target(self, ctx: ParserRuleContext, rule_name: str, entry: SpecEntry):
         """Build the two linked targets of a topicDef: SubModel and DataUnit.
