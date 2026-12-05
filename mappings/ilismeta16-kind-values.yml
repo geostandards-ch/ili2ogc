@@ -99,8 +99,8 @@ kind_values:
     - Defined
   IlisMeta16.ModelData.CompoundExpr.Operation:
     mandatory: false
-    note: Add and Sub are not in the 2022-06-17 metamodel, which cannot represent `+`/`-` (Term0, refman 3.13); they
-      follow Or, the order proposed for the metamodel correction.
+    note: Add and Sub are not in the 2022-06-17 metamodel, which cannot represent `+`/`-` (Term0, refman
+      3.13); they follow Or, the order proposed for the metamodel correction.
     values:
     - Implication
     - And
