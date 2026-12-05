@@ -79,7 +79,9 @@ def clockwise_degrees(value: Any, attribute_types: dict[str, MetaInstance] | Non
     """A signature angle (CQL2 value) as the clockwise degrees of SE/CartoSym; `None` stays `None`.
 
     Signature angles (`Style_ANGLE`) are counterclockwise degrees. An attribute keeps its own declared unit and sense
-    (an attribute without one takes the parameter's); a literal or computed value is in the parameter's.
+    (an attribute without one takes the parameter's); a literal or computed value is in the parameter's. A reversed
+    angle is `360 - a`, not `-1 * a`: MapServer reads the first number of an `se:Rotation` expression as the angle,
+    and 360 draws as no rotation where `-1` would be a wrong one.
     """
     if value is None:
         return None
@@ -92,8 +94,8 @@ def clockwise_degrees(value: Any, attribute_types: dict[str, MetaInstance] | Non
         unit = _unit_name(num_type) if isinstance(num_type, MetaInstance) else None
         factor = _DEGREES_PER_ANGLE_UNIT.get(unit.lower(), 1.0) if unit else 1.0
         clockwise = getattr(num_type, "Clockwise", None) is True
-    multiplier = factor if clockwise else -factor
-    return value if multiplier == 1 else {"op": "*", "args": [value, round(multiplier, 12)]}
+    degrees = value if factor == 1 else {"op": "*", "args": [value, round(factor, 12)]}
+    return degrees if clockwise else {"op": "-", "args": [360, degrees]}
 
 
 def _add_angles(left: Any, right: Any) -> Any:
