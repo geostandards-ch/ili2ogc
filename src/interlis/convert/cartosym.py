@@ -6,6 +6,7 @@ inline-SVG render. `Fill.hatch`/`Stroke.casing`/`centerLine` are not built: pyca
 
 import base64
 import math
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -32,13 +33,14 @@ from pycartosym.models.symbolizers import (
     UnitPoint,
 )
 from pycartosym.models.types import Angle, AngleUnit, RGBColor, UnitType, UnitValue
-from pycartosym.models.value_expressions import PropertyRef
 
 from interlis.builder.forward_refs import SymbolTable
 from interlis.builder.repository import ModelRepository
 from interlis.convert.color import lch_to_srgb
+from interlis.convert.constraint_eval import UnsupportedExpressionError
 from interlis.convert.cql2 import to_cql2
 from interlis.convert.jsonfg import feature_type_of, read_arc, read_coord
+from interlis.convert.jsonschema import _unit_name
 from interlis.metamodel.instance import MetaInstance
 from interlis.xtf.parse import RawNode, XtfBasket, XtfObject
 from interlis.xtf.schema import attributes_of, schema_members_of
@@ -60,6 +62,72 @@ _SHAPE_TOLERANCE = 1e-9
 _H_ALIGNMENT = {"Left": "left", "Center": "center", "Right": "right"}
 # VALIGNMENT has 5 levels but se:AnchorPoint only 3 vertical positions, so Cap/Base are approximated.
 _V_ALIGNMENT = {"Top": "top", "Cap": "top", "Half": "middle", "Base": "bottom", "Bottom": "bottom"}
+
+# Degrees per unit of an attribute's angle unit, by unit name (lower case). An unlisted unit is read as degrees, the
+# unit of the signature parameters themselves (`Style_ANGLE`).
+_DEGREES_PER_ANGLE_UNIT = {
+    "angle_degree": 1.0, "degree": 1.0, "deg": 1.0, "gon": 0.9, "grads": 0.9, "rad": 180 / math.pi,
+    "angle_minute": 1 / 60, "angle_second": 1 / 3600,
+}  # fmt: skip
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def clockwise_degrees(value: Any, attribute_types: dict[str, MetaInstance] | None = None) -> Any:
+    """A signature angle (CQL2 value) as the clockwise degrees of SE/CartoSym; `None` stays `None`.
+
+    Signature angles (`Style_ANGLE`) are counterclockwise degrees. An attribute keeps its own declared unit and sense
+    (an attribute without one takes the parameter's); a literal or computed value is in the parameter's.
+    """
+    if value is None:
+        return None
+    if _is_number(value):
+        return round(-value % 360, 6)
+    factor, clockwise = 1.0, False
+    if isinstance(value, dict) and set(value) == {"property"} and attribute_types:
+        attribute = attribute_types.get(value["property"])
+        num_type = getattr(attribute, "Type", None)
+        unit = _unit_name(num_type) if isinstance(num_type, MetaInstance) else None
+        factor = _DEGREES_PER_ANGLE_UNIT.get(unit.lower(), 1.0) if unit else 1.0
+        clockwise = getattr(num_type, "Clockwise", None) is True
+    multiplier = factor if clockwise else -factor
+    return value if multiplier == 1 else {"op": "*", "args": [value, round(multiplier, 12)]}
+
+
+def _add_angles(left: Any, right: Any) -> Any:
+    """Sum of two clockwise angles (numbers or CQL2 expressions); `None` or 0 adds nothing."""
+    if left is None or (_is_number(left) and left == 0):
+        return right
+    if right is None or (_is_number(right) and right == 0):
+        return left
+    if _is_number(left) and _is_number(right):
+        return round((left + right) % 360, 6)
+    return {"op": "+", "args": [left, right]}
+
+
+def _literal_number(value: Any, parameter: str) -> float | None:
+    """A signature parameter that only a fixed value can carry into a symbolizer."""
+    if value is None:
+        return None
+    if _is_number(value):
+        return float(value)
+    raise UnsupportedExpressionError(f"signature parameter {parameter} from an attribute has no counterpart here")
+
+
+def _rotated(graphic: Any, rotation: Any) -> Any:
+    """`graphic` turned clockwise by `rotation` on top of its own orientation."""
+    transform = getattr(graphic, "transform", None)
+    orientation = _add_angles(transform.orientation if transform is not None else None, rotation)
+    if orientation is None:
+        return graphic
+    new_transform = (
+        transform.model_copy(update={"orientation": orientation})
+        if transform is not None
+        else Transform2D(orientation=orientation)
+    )
+    return graphic.model_copy(update={"transform": new_transform})
 
 
 def color_to_rgb(lum: float, c: float, h: float) -> RGBColor:
@@ -611,11 +679,14 @@ def font_symbol_geometry_to_svg_data_uri(library: SignLibrary, symbol_obj: XtfOb
     return f"data:image/svg+xml;base64,{encoded}"
 
 
-def symbol_sign_object_to_marker(library: SignLibrary, obj: XtfObject) -> Marker:
+def symbol_sign_object_to_marker(
+    library: SignLibrary, obj: XtfObject, *, scale: float | None = None, rotation: Any = None
+) -> Marker:
     """Build a `Marker` from a real `SymbolSign` data object (`Color`/`Symbol` resolved within the same SIGN BASKET).
 
     `Font.Type = text` builds a glyph `TextGraphic`; `symbol` tries native circle, polygon and image builders, then
-    an inline-SVG render of any remaining mix.
+    an inline-SVG render of any remaining mix. The drawing rule's `Scale` multiplies the sign's own, and its
+    `rotation` (clockwise, see `clockwise_degrees`) adds to the sign's own `Rotation`, turning each graphic.
     """
     # Only `opacity` is applied: `TextGraphic` has no color field to receive `Color`.
     _color, opacity = library.resolve_color(obj, "Color")
@@ -632,16 +703,26 @@ def symbol_sign_object_to_marker(library: SignLibrary, obj: XtfObject) -> Marker
                 ]
         elif font_type == "symbol":
             scale_text = library.scalar(obj, "Scale")
-            scale = float(scale_text) if scale_text else 1.0
+            size = (float(scale_text) if scale_text else 1.0) * (scale if scale is not None else 1.0)
             elements = (
-                font_symbol_geometry_to_circle_graphics(library, symbol_obj, scale=scale)
-                or font_symbol_geometry_to_polygon_graphics(library, symbol_obj, scale=scale)
+                font_symbol_geometry_to_circle_graphics(library, symbol_obj, scale=size)
+                or font_symbol_geometry_to_polygon_graphics(library, symbol_obj, scale=size)
                 or font_symbol_geometry_to_image_graphics(symbol_obj)
             )
             if elements is None:
                 svg_uri = font_symbol_geometry_to_svg_data_uri(library, symbol_obj)
                 if svg_uri is not None:
                     elements = [ImageGraphic(image=Resource(uri=svg_uri, type="image/svg+xml"))]
+    if scale not in (None, 1.0) and any(isinstance(e, (ImageGraphic, TextGraphic)) for e in elements or []):
+        warnings.warn(
+            f"SymbolSign {library.scalar(obj, 'Name')!r}: Scale has no counterpart for an image or glyph symbol, "
+            "drawn at its own size",
+            stacklevel=2,
+        )
+    own_rotation = library.scalar(obj, "Rotation")
+    total = _add_angles(clockwise_degrees(float(own_rotation)) if own_rotation else None, rotation)
+    if elements and total is not None:
+        elements = [_rotated(element, total) for element in elements]
     return Marker(elements=elements, opacity=opacity)
 
 
@@ -670,11 +751,14 @@ def text_sign_object_to_font_kwargs(library: SignLibrary, obj: XtfObject) -> dic
     return kwargs
 
 
-def surface_sign_object_to_hatch_pattern(library: SignLibrary, obj: XtfObject) -> ImageGraphic | None:
+def surface_sign_object_to_hatch_pattern(
+    library: SignLibrary, obj: XtfObject, hatch_angle: float | None = None
+) -> ImageGraphic | None:
     """Build a `Fill.pattern` `ImageGraphic` from `SurfaceSign.HatchSymb` (a `PolylineSign` reference).
 
     `se:GraphicFill` accepts only `Dot`/`Circle`/`Rectangle`/`Image` graphics, so the hachure is one horizontal
-    line on a `viewBox="-0.5 -0.5 1 1"` tile, rotated by `HatchAng`. `HatchOffset`/`HatchOrg` have no SE target.
+    line on a `viewBox="-0.5 -0.5 1 1"` tile, turned by `hatch_angle` (the drawing rule's `HatchAng`, clockwise
+    degrees). `HatchOffset`/`HatchOrg` have no SE target.
     """
     polyline_obj = library.resolve_ref(obj, "HatchSymb")
     if polyline_obj is None:
@@ -686,16 +770,15 @@ def surface_sign_object_to_hatch_pattern(library: SignLibrary, obj: XtfObject) -
         f'<line x1="-0.5" y1="0" x2="0.5" y2="0" stroke="{_rgb_to_hex(color)}"/></svg>'
     )
     encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
-    hatch_ang = library.scalar(obj, "HatchAng")
-    transform = Transform2D(orientation=float(hatch_ang)) if hatch_ang else None
+    transform = Transform2D(orientation=hatch_angle) if hatch_angle else None
     resource = Resource(uri=f"data:image/svg+xml;base64,{encoded}", type="image/svg+xml")
     return ImageGraphic(image=resource, transform=transform)
 
 
-def surface_sign_object_to_fill(library: SignLibrary, obj: XtfObject) -> Fill:
+def surface_sign_object_to_fill(library: SignLibrary, obj: XtfObject, hatch_angle: float | None = None) -> Fill:
     """Build a `Fill` from `SurfaceSign.FillColor`/`HatchSymb` - `Clip`/`HatchOrg`/`HatchOffset` not resolved."""
     color, opacity = library.resolve_color(obj, "FillColor")
-    pattern = surface_sign_object_to_hatch_pattern(library, obj)
+    pattern = surface_sign_object_to_hatch_pattern(library, obj, hatch_angle)
     return surface_sign_to_fill(fill_color=color, opacity=opacity, pattern=pattern)
 
 
@@ -708,14 +791,14 @@ def surface_sign_object_border_to_stroke(library: SignLibrary, obj: XtfObject) -
     return polyline_sign_object_to_stroke(library, border_obj) if border_obj is not None else None
 
 
-def polyline_sign_object_to_stroke(library: SignLibrary, obj: XtfObject) -> Stroke:
+def polyline_sign_object_to_stroke(library: SignLibrary, obj: XtfObject, width: float | None = None) -> Stroke:
     """Build a `Stroke` from a real `PolylineSign` data object's `Color` and `Style` (width/join/cap/dash pattern).
 
     `PolylineSign.Color` and the `LineStyle`'s own `Color` are separate associations: the former wins, the latter
-    is the fallback.
+    is the fallback. `width`, the drawing rule's `Width`, replaces the style's total width (dashes scale with it).
     """
     color, opacity = library.resolve_color(obj, "Color")
-    width = join = cap = dashes = None
+    style_width = join = cap = dashes = None
     style_obj = library.resolve_ref(obj, "Style")
     if style_obj is not None and style_obj.qualified_class.endswith("LineStyle_Pattern"):
         return _pattern_stroke(library, style_obj)
@@ -725,12 +808,19 @@ def polyline_sign_object_to_stroke(library: SignLibrary, obj: XtfObject) -> Stro
         attrs_obj = library.resolve_ref(style_obj, "LineAttrs")
         if attrs_obj is not None:
             width_text = library.scalar(attrs_obj, "Width")
-            width = float(width_text) if width_text is not None else None
+            style_width = float(width_text) if width_text is not None else None
             join = library.scalar(attrs_obj, "Join")
             cap = library.scalar(attrs_obj, "Caps")
         if style_obj.qualified_class.endswith("LineStyle_Dashed"):
             dashes = library.dash_pattern(style_obj)
-    return polyline_sign_to_stroke(color=color, opacity=opacity, width=width, join=join, cap=cap, dash_pattern=dashes)
+    return polyline_sign_to_stroke(
+        color=color,
+        opacity=opacity,
+        width=width if width is not None else style_width,
+        join=join,
+        cap=cap,
+        dash_pattern=dashes,
+    )
 
 
 def _pattern_stroke(library: SignLibrary, style_obj: XtfObject) -> Stroke:
@@ -761,17 +851,22 @@ def _pattern_stroke(library: SignLibrary, style_obj: XtfObject) -> Stroke:
     return Stroke(pattern=graphic, pattern_gap=max(period - scale, 0.0), pattern_initial_gap=dist)
 
 
-def _symbol_sign_kwargs(library: SignLibrary, obj: XtfObject) -> dict[str, Any]:
-    return {"marker": symbol_sign_object_to_marker(library, obj)}
+# Each takes the sign object and the drawing rule's other parameters (CQL2 values) with the base's attributes.
+def _symbol_sign_kwargs(library: SignLibrary, obj: XtfObject, params: dict[str, Any], attrs: dict) -> dict[str, Any]:
+    scale = _literal_number(params.get("Scale"), "Scale")
+    rotation = clockwise_degrees(params.get("Rotation"), attrs)
+    return {"marker": symbol_sign_object_to_marker(library, obj, scale=scale, rotation=rotation)}
 
 
-def _polyline_sign_kwargs(library: SignLibrary, obj: XtfObject) -> dict[str, Any]:
-    return {"stroke": polyline_sign_object_to_stroke(library, obj)}
+def _polyline_sign_kwargs(library: SignLibrary, obj: XtfObject, params: dict[str, Any], attrs: dict) -> dict[str, Any]:
+    width = _literal_number(params.get("Width"), "Width")
+    return {"stroke": polyline_sign_object_to_stroke(library, obj, width)}
 
 
-def _surface_sign_kwargs(library: SignLibrary, obj: XtfObject) -> dict[str, Any]:
+def _surface_sign_kwargs(library: SignLibrary, obj: XtfObject, params: dict[str, Any], attrs: dict) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
-    fill = surface_sign_object_to_fill(library, obj)
+    hatch_angle = _literal_number(params.get("HatchAng"), "HatchAng")
+    fill = surface_sign_object_to_fill(library, obj, clockwise_degrees(hatch_angle))
     # A border-only surface carries no fill at all: an empty `se:Fill` would be read as the default grey fill.
     if fill.color is not None or fill.pattern is not None:
         kwargs["fill"] = fill
@@ -827,7 +922,7 @@ def raster_sign_object_to_hill_shading(library: SignLibrary, obj: XtfObject) -> 
     return {"factor": float(factor)} if factor is not None else None
 
 
-def _raster_sign_kwargs(library: SignLibrary, obj: XtfObject) -> dict[str, Any]:
+def _raster_sign_kwargs(library: SignLibrary, obj: XtfObject, params: dict[str, Any], attrs: dict) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
     color_map = raster_sign_object_to_color_map(library, obj)
     if color_map is not None:
@@ -869,13 +964,15 @@ def styling_rule_from_drawing_rule(
     sign_library: SignLibrary | None = None,
     feature_type: str | None = None,
     scale_parameter: str | None = DEFAULT_SCALE_PARAMETER,
+    attribute_types: dict[str, MetaInstance] | None = None,
 ) -> StylingRule:
     """Build one pycartosym `StylingRule` from an INTERLIS `DrawingRule`.
 
     `WHERE` becomes a CQL2 filter (with `feature_type` as a layer condition), `Priority` the z-order, and the sign
     reference is resolved through `sign_library`. Only the first `CondSignParamAssignment` is used. The run-time
     parameter named `scale_parameter` (`WHERE PARAMETER ScaleDenominator < 5000`) is the display scale denominator,
-    `viz.sd`, which the SLD writer turns into `se:MinScaleDenominator`/`se:MaxScaleDenominator`.
+    `viz.sd`, which the SLD writer turns into `se:MinScaleDenominator`/`se:MaxScaleDenominator`. The other sign
+    parameters go to the sign's builder; `attribute_types` (the base's attributes) gives an angle attribute's unit.
     """
     conditions = drawing_rule.Rule if isinstance(drawing_rule.Rule, list) else [drawing_rule.Rule]
     cond = conditions[0]
@@ -902,7 +999,8 @@ def styling_rule_from_drawing_rule(
         symbolizer_kwargs["z_order"] = symbolizer_z_order(params["Priority"])
     sign_class = getattr(getattr(drawing_rule, "Class", None), "Name", None)
     if sign_object is not None and sign_library is not None and sign_class in _SIGN_OBJECT_BUILDERS:
-        symbolizer_kwargs.update(_SIGN_OBJECT_BUILDERS[sign_class](sign_library, sign_object))
+        builder = _SIGN_OBJECT_BUILDERS[sign_class]
+        symbolizer_kwargs.update(builder(sign_library, sign_object, params, attribute_types or {}))
     if sign_class == _TEXT_SIGN_CLASS and "Txt" in params:
         font_kwargs = (
             text_sign_object_to_font_kwargs(sign_library, sign_object)
@@ -911,7 +1009,7 @@ def styling_rule_from_drawing_rule(
         )
         symbolizer_kwargs["label"] = text_sign_to_label(
             text=_text_with_suffix(params),
-            rotation=params.get("Rotation"),
+            rotation=clockwise_degrees(params.get("Rotation"), attribute_types),
             h_alignment=params.get("HAli"),
             v_alignment=params.get("VAli"),
             **font_kwargs,
@@ -1037,9 +1135,14 @@ def graphic_to_style(
     else:
         feature_type = getattr(base, "Name", None)
     drawing_rules = graphic.DrawingRule if isinstance(graphic.DrawingRule, list) else [graphic.DrawingRule]
+    attribute_types = attributes_of(base) if base is not None else None
     styling_rules = [
         styling_rule_from_drawing_rule(
-            rule, sign_library=sign_library, feature_type=feature_type, scale_parameter=scale_parameter
+            rule,
+            sign_library=sign_library,
+            feature_type=feature_type,
+            scale_parameter=scale_parameter,
+            attribute_types=attribute_types,
         )
         for rule in drawing_rules
     ]
@@ -1049,49 +1152,104 @@ def graphic_to_style(
     return Style(styling_rules=styling_rules, metadata=Metadata(title=name) if name else None)
 
 
-def write_sld(style: Style) -> str:
-    """Write `style` to SLD, working around the SLD writer's lack of attribute-driven text rotation.
+def _dynamic_orientation(graphic: Any) -> Any:
+    """`graphic`'s orientation as a CQL2 dict when it reads an attribute, else `None` (a literal SLD writes itself)."""
+    transform = getattr(graphic, "transform", None)
+    orientation = transform.orientation if transform is not None else None
+    if orientation is None or _is_number(orientation) or isinstance(orientation, (str, Angle)):
+        return None
+    return orientation.model_dump(exclude_none=True, by_alias=True)
 
-    A `PropertyRef` rotation is stripped before writing, then re-added to the XML as `se:Rotation/ogc:PropertyName`.
+
+def _without_orientation(graphic: Any) -> Any:
+    return graphic.model_copy(update={"transform": graphic.transform.model_copy(update={"orientation": None})})
+
+
+def write_sld(style: Style) -> str:
+    """Write `style` to SLD, working around the SLD writer's lack of attribute-driven rotation.
+
+    A text's or a marker graphic's orientation read from an attribute is stripped before writing, then re-added to
+    the XML as an `se:Rotation` expression (`ogc:PropertyName`, `ogc:Function name="Mul"`, ...).
     """
-    pending: dict[str, str] = {}
+    pending: dict[str, dict[str, Any]] = {}
     patched_rules = []
     for rule in style.styling_rules:
-        label = rule.symbolizer.label if rule.symbolizer else None
-        orientation = None
-        if label is not None and label.elements:
-            transform = label.elements[0].transform
-            orientation = transform.orientation if transform is not None else None
-        if isinstance(orientation, PropertyRef) and rule.name and label is not None:
-            pending[rule.name] = orientation.property
-            new_graphic = label.elements[0].model_copy(update={"transform": None})
-            new_label = label.model_copy(update={"elements": [new_graphic, *label.elements[1:]]})
-            new_symbolizer = rule.symbolizer.model_copy(update={"label": new_label})
-            rule = rule.model_copy(update={"symbolizer": new_symbolizer})
+        symbolizer = rule.symbolizer
+        label = symbolizer.label if symbolizer else None
+        marker = symbolizer.marker if symbolizer else None
+        update: dict[str, Any] = {}
+        rotations: dict[str, Any] = {}
+        if label is not None and label.elements and (text_rotation := _dynamic_orientation(label.elements[0])):
+            rotations["text"] = text_rotation
+            elements = [_without_orientation(label.elements[0]), *label.elements[1:]]
+            update["label"] = label.model_copy(update={"elements": elements})
+        if marker is not None and isinstance(marker.elements, list):
+            point_rotations = [_dynamic_orientation(element) for element in marker.elements]
+            if any(point_rotations):
+                rotations["point"] = point_rotations
+                elements = [
+                    _without_orientation(element) if rotation else element
+                    for element, rotation in zip(marker.elements, point_rotations)
+                ]
+                update["marker"] = marker.model_copy(update={"elements": elements})
+        if rotations and rule.name and symbolizer is not None:
+            pending[rule.name] = rotations
+            rule = rule.model_copy(update={"symbolizer": symbolizer.model_copy(update=update)})
         patched_rules.append(rule)
 
     raw = get_codec("sld").write(style.model_copy(update={"styling_rules": patched_rules}))
     xml = raw if isinstance(raw, str) else raw.decode()
-    return _inject_dynamic_text_rotations(xml, pending) if pending else xml
+    return _inject_dynamic_rotations(xml, pending) if pending else xml
 
 
-def _inject_dynamic_text_rotations(sld_xml: str, rotations: dict[str, str]) -> str:
+_OGC_ARITHMETIC = {"+": "Add", "-": "Sub", "*": "Mul", "/": "Div"}
+
+
+def _append_ogc_expression(parent: etree._Element, expr: Any) -> None:
+    """Append a CQL2 numeric expression (property, number, `+ - * /`) as OGC Filter Encoding under `parent`."""
+    if isinstance(expr, dict) and "property" in expr:
+        etree.SubElement(parent, f"{{{_OGC_NS}}}PropertyName").text = expr["property"]
+    elif isinstance(expr, dict) and expr.get("op") in _OGC_ARITHMETIC:
+        function = etree.SubElement(parent, f"{{{_OGC_NS}}}Function", name=_OGC_ARITHMETIC[expr["op"]])
+        for arg in expr["args"]:
+            _append_ogc_expression(function, arg)
+    elif _is_number(expr):
+        etree.SubElement(parent, f"{{{_OGC_NS}}}Literal").text = format(expr, ".12g")
+    else:
+        raise UnsupportedExpressionError(f"rotation {expr!r} has no OGC expression counterpart here")
+
+
+def _rotation_element(rotation: Any) -> etree._Element:
+    element = etree.Element(f"{{{_SE_NS}}}Rotation")
+    _append_ogc_expression(element, rotation)
+    return element
+
+
+def _inject_dynamic_rotations(sld_xml: str, rotations: dict[str, dict[str, Any]]) -> str:
     root = etree.fromstring(sld_xml.encode("utf-8"))
     for rule_el in root.iter(f"{{{_SE_NS}}}Rule"):
         title_el = rule_el.find(f"{{{_SE_NS}}}Description/{{{_SE_NS}}}Title")
-        attr_name = rotations.get(title_el.text) if title_el is not None else None
-        if attr_name is None:
+        rule_rotations = rotations.get(title_el.text) if title_el is not None else None
+        if rule_rotations is None:
             continue
         text_symbolizer = rule_el.find(f"{{{_SE_NS}}}TextSymbolizer")
-        if text_symbolizer is None:
-            continue
-        placement = text_symbolizer.find(f"{{{_SE_NS}}}LabelPlacement")
-        if placement is None:
-            placement = etree.SubElement(text_symbolizer, f"{{{_SE_NS}}}LabelPlacement")
-        point_placement = placement.find(f"{{{_SE_NS}}}PointPlacement")
-        if point_placement is None:
-            point_placement = etree.SubElement(placement, f"{{{_SE_NS}}}PointPlacement")
-        # SE 1.1.0 sequence is AnchorPoint?, Displacement?, Rotation?, so Rotation goes last.
-        rotation_el = etree.SubElement(point_placement, f"{{{_SE_NS}}}Rotation")
-        etree.SubElement(rotation_el, f"{{{_OGC_NS}}}PropertyName").text = attr_name
+        if "text" in rule_rotations and text_symbolizer is not None:
+            placement = text_symbolizer.find(f"{{{_SE_NS}}}LabelPlacement")
+            if placement is None:
+                placement = etree.SubElement(text_symbolizer, f"{{{_SE_NS}}}LabelPlacement")
+            point_placement = placement.find(f"{{{_SE_NS}}}PointPlacement")
+            if point_placement is None:
+                point_placement = etree.SubElement(placement, f"{{{_SE_NS}}}PointPlacement")
+            # SE 1.1.0 sequence is AnchorPoint?, Displacement?, Rotation?, so Rotation goes last.
+            point_placement.append(_rotation_element(rule_rotations["text"]))
+        graphics = [el.find(f"{{{_SE_NS}}}Graphic") for el in rule_el.findall(f"{{{_SE_NS}}}PointSymbolizer")]
+        for graphic, rotation in zip(graphics, rule_rotations.get("point", [])):
+            if graphic is None or rotation is None:
+                continue
+            # SE 1.1.0 Graphic sequence ends Opacity?, Size?, Rotation?, AnchorPoint?, Displacement?.
+            after = next((c for c in graphic if etree.QName(c).localname in ("AnchorPoint", "Displacement")), None)
+            if after is None:
+                graphic.append(_rotation_element(rotation))
+            else:
+                after.addprevious(_rotation_element(rotation))
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8").decode()
