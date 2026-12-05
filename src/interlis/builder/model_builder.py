@@ -147,6 +147,10 @@ class InterlisModelBuilder(
                 k: v for k, v in {**resolved.__dict__, **(resolved.model_extra or {})}.items() if not k.startswith("_")
             }
             fields["Mandatory"] = True
+            # The clone extends the named domain, as in IlisMeta16: a CONTEXT or a basket's `ili:domains` that
+            # binds the named (generic) domain must still find it along `Super`.
+            if getattr(resolved, "Name", None):
+                fields["Super"] = resolved
             instance.Type = self.registry.new_instance(resolved._qualified_class, **fields)
 
     # Predefined INTERLIS types whose names are reserved lexer tokens: HALIGNMENT and VALIGNMENT are
@@ -355,6 +359,8 @@ class InterlisModelBuilder(
             self._attach_line_forms(instance, ctx)
         elif rule_name == "formattedType":
             self._set_formatted_template(instance, ctx)
+        elif rule_name == "coordinateType":
+            self._set_coord_refsys(instance, ctx)
         if association_attribute and ctx.MANDATORY() is not None:
             self._pending_mandatory_overrides.append(instance)
 
@@ -612,6 +618,13 @@ class InterlisModelBuilder(
         if not results:
             return None
         return results[0] if len(results) == 1 else results
+
+    @staticmethod
+    def _set_coord_refsys(instance: MetaInstance, ctx: ParserRuleContext) -> None:
+        """Keep `COORD ... REFSYS "EPSG:<code>"` (RM24 3.8.8) as `RefSys`: IlisMeta16's CoordType has no attribute."""
+        token = ctx.STRING()
+        if token is not None:
+            instance.RefSys = unquote_interlis_string(token.getText())
 
     @staticmethod
     def _set_formatted_template(instance: MetaInstance, ctx: ParserRuleContext) -> None:

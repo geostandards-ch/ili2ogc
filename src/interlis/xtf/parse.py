@@ -4,7 +4,9 @@ Each attribute is kept as a raw XML subtree (`RawNode`); its meaning depends on 
 Parsing is incremental so large files fit in memory. XTF 2.3 and 2.4 envelopes are both accepted.
 """
 
-from collections.abc import Iterator
+import contextlib
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,19 +22,42 @@ _DELETE_OBJECT_TAG = "{http://www.interlis.ch/xtf/2.4/INTERLIS}delete"
 _ENCODING_BY_NAMESPACE = {"http://www.interlis.ch/INTERLIS2.3": "2.3", "http://www.interlis.ch/xtf/2.4/INTERLIS": "2.4"}
 
 
+# A model's `XMLNS` namespace -> its name; only the `.ili` files know it, the transfer header names models only.
+_NAMESPACE_MODEL: ContextVar[Callable[[str], str | None] | None] = ContextVar("_NAMESPACE_MODEL", default=None)
+
+
+@contextlib.contextmanager
+def model_namespaces(lookup: Callable[[str], str | None]) -> Iterator[None]:
+    """Within the block, a tag in a namespace `lookup` knows (a model's `XMLNS`) belongs to that model."""
+    token = _NAMESPACE_MODEL.set(lookup)
+    try:
+        yield
+    finally:
+        _NAMESPACE_MODEL.reset(token)
+
+
+def _default_namespace_model(uri: str) -> str | None:
+    prefix = "http://www.interlis.ch/xtf/2.4/"
+    name = uri[len(prefix) :] if uri.startswith(prefix) else ""
+    return name if name and name != "INTERLIS" else None
+
+
 def _model_name_from_tag(tag: str) -> str | None:
     """Return the MODEL name a namespaced XTF 2.4 tag belongs to, or `None` for a bare XTF 2.3 tag.
 
-    The namespace URI ends in the model name, which is needed to build `Model.Topic.Class`.
+    RM24 4.3.3: the namespace is the model's `XMLNS`, else `http://www.interlis.ch/xtf/2.4/<ModelName>`.
     """
     if not tag.startswith("{"):
         return None
     uri = tag[1:].split("}", 1)[0]
-    prefix = "http://www.interlis.ch/xtf/2.4/"
-    if not uri.startswith(prefix):
-        return None
-    name = uri[len(prefix) :]
-    return name if name and name != "INTERLIS" else None
+    lookup = _NAMESPACE_MODEL.get()
+    return (lookup(uri) if lookup is not None else None) or _default_namespace_model(uri)
+
+
+def parse_domain_assignments(value: str | None) -> dict[str, str]:
+    """`ili:domains="M.Generic=M.Concrete ..."` (space-separated assignments) as a dict."""
+    pairs = (item.partition("=") for item in (value or "").split())
+    return {generic: concrete for generic, sep, concrete in pairs if sep and generic and concrete}
 
 
 def _get_attr_ci(elem: ET.Element, name: str) -> str | None:
@@ -77,6 +102,8 @@ class XtfObject:
     (an `INSERT`)."""
     basket: str | None = None
     """The BID of the basket the object was read from."""
+    domains: dict[str, str] | None = None
+    """The basket's `ili:domains` (generic -> concrete domain qualified names), shared by its objects."""
 
 
 @dataclass
@@ -86,6 +113,8 @@ class XtfBasket:
     kind: str | None
     endstate: str | None
     objects: list[XtfObject] = field(default_factory=list)
+    domains: dict[str, str] = field(default_factory=dict)
+    """`ili:domains` (RM24 4.3.6): each generic domain's qualified name -> the concrete domain's, for this basket."""
 
 
 @dataclass
@@ -166,6 +195,7 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
                     qualified_topic=qualified_topic,
                     kind=_get_attr_ci(elem, "KIND"),
                     endstate=_get_attr_ci(elem, "ENDSTATE"),
+                    domains=parse_domain_assignments(_get_attr_ci(elem, "DOMAINS")),
                 )
                 yield ("basket", current_basket)
             elif parent_role == "basket":
@@ -184,6 +214,7 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
                     attributes={},
                     operation=operation,
                     basket=current_basket.bid,
+                    domains=current_basket.domains or None,
                 )
             elif parent_role == "object":
                 role = "attribute"

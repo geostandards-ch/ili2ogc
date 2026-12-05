@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
+<HEADERSECTION SENDER="t" VERSION="2.3"><MODELS><MODEL NAME="L" VERSION="1" URI="http://example.org"/></MODELS></HEADERSECTION>
+<DATASECTION><L.T BID="b1">
+<L.T.LandCover TID="16"><Geometry><SURFACE><BOUNDARY>
+<POLYLINE><LINEATTR><L.T.LAttrs><LArt>welldefined</LArt></L.T.LAttrs></LINEATTR>
+<COORD><C1>10</C1><C2>10</C2></COORD><COORD><C1>20</C1><C2>10</C2></COORD><COORD><C1>20</C1><C2>20</C2></COORD></POLYLINE>
+<POLYLINE><LINEATTR><L.T.LAttrs><LArt>fuzzy</LArt></L.T.LAttrs></LINEATTR>
+<COORD><C1>20</C1><C2>20</C2></COORD><COORD><C1>10</C1><C2>10</C2></COORD></POLYLINE>
+</BOUNDARY></SURFACE></Geometry></L.T.LandCover>
+</L.T></DATASECTION></TRANSFER>

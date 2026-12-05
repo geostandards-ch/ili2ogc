@@ -11,6 +11,7 @@ import importlib.resources
 import json
 import sys
 import warnings
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from typing import Any
 
 from interlis.builder.forward_refs import SymbolTable
 from interlis.builder.model_builder import InterlisModelBuilder
-from interlis.builder.repository import ModelRepository
+from interlis.builder.repository import ModelRepository, namespace_models
 from interlis.cli_style import ExitCode, use_color
 from interlis.cli_style import error as _error
 from interlis.cli_style import warn as _warn
@@ -55,7 +56,7 @@ from interlis.runtime.parse import ili_version, meta_attribute_comments_in_file,
 from interlis.xtf.crs import fallback_crs
 from interlis.xtf.jsonfg_validate import validate_jsonfg
 from interlis.xtf.model_resolution import header_completeness, header_model_lookup, root_model_names
-from interlis.xtf.parse import is_incremental, iter_objects, parse_xtf, read_skeleton
+from interlis.xtf.parse import is_incremental, iter_objects, model_namespaces, parse_xtf, read_skeleton
 from interlis.xtf.validate import validate_stream, validate_transfer
 
 _DEV_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -1907,7 +1908,27 @@ def main(argv: list[str] | None = None) -> int:
             f"warning: 'interlis {args.command}' is deprecated, use 'interlis {_DEPRECATED_COMMANDS[args.command]}'",
             file=sys.stderr,
         )
-    return args.func(args)
+    with model_namespaces(_namespace_lookup(args)):
+        return args.func(args)
+
+
+def _namespace_lookup(args: argparse.Namespace) -> Callable[[str], str | None]:
+    """The model of an `XMLNS` namespace, from the `--repo` directories and `--model` file, scanned on first need."""
+    paths = [Path(d) for d in getattr(args, "repo", None) or []]
+    model = getattr(args, "model", None)
+    if isinstance(model, str) and model.endswith(".ili"):
+        paths.append(Path(model))
+    table: dict[str, str] | None = None
+
+    def lookup(uri: str) -> str | None:
+        nonlocal table
+        if uri.startswith(("http://www.interlis.ch/xtf/2.4/", "http://www.interlis.ch/geometry/")):
+            return None  # the fixed rule or a predefined namespace: no scan needed
+        if table is None:
+            table = namespace_models(paths)
+        return table.get(uri)
+
+    return lookup
 
 
 if __name__ == "__main__":

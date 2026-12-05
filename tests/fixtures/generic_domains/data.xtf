@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns:geom="http://www.interlis.ch/geometry/1.0" xmlns="http://www.interlis.ch/xtf/2.4/G">
+  <ili:headersection><ili:models><ili:model>G</ili:model></ili:models><ili:sender>t</ili:sender></ili:headersection>
+  <ili:datasection>
+    <T ili:bid="b95" ili:domains="G.Coord2=G.LV95"><P ili:tid="p1"><Pos><geom:coord><geom:c1>2600000.000</geom:c1><geom:c2>1200000.000</geom:c2></geom:coord></Pos></P></T>
+    <T ili:bid="b03" ili:domains="G.Coord2=G.LV03"><P ili:tid="p2"><Pos><geom:coord><geom:c1>600000.000</geom:c1><geom:c2>200000.000</geom:c2></geom:coord></Pos></P></T>
+  </ili:datasection>
+</ili:transfer>

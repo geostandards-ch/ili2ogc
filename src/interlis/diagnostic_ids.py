@@ -125,6 +125,10 @@ REGISTRY: dict[str, tuple[str, str]] = {
         "a geometry is left out: its coordinate domain and its ancestors carry no !!@CRS (a CRS is never guessed)",
     ),
     "CRS-ANNOTATION-INVALID": ("C", "a domain's !!@CRS value is not EPSG:<digits> - no CRS is assumed"),
+    "CRS-REFSYS-ANNOTATION-CONFLICT": (
+        "B",
+        "a domain's REFSYS and its !!@CRS name different EPSG codes - the REFSYS clause is used",
+    ),
     "CRS-ANNOTATION-DUPLICATE": ("C", "a domain carries several !!@CRS annotations - no CRS is assumed"),
     "CRS-ANNOTATION-DISTANT": ("C", "a !!@CRS sits several lines above its domain (comments or blank lines between)"),
     "CRS-DEFAULT-APPLIED": ("C", "a domain declares no !!@CRS: the CRS given with --crs was used instead"),

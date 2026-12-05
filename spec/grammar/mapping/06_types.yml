@@ -310,13 +310,13 @@ coordinateType:
       source:
         field: STRING
         optional: true
-      note: 'Reference Manual eCH-0031 V2.1.0 §3.8.8, exact EBNF: CoordinateType = (''COORD''|''MULTICOORD'')
+      note: 'Reference Manual eCH-0031 V2.1.0 §3.8.8: CoordinateType = (''COORD''|''MULTICOORD'')
         NumericType [ '',''NumericType [ '',''NumericType ] [ '',''RotationDef ] [ ''REFSYS'' Name-String
-        ] ]. Real example from the manual: COORD 480000.00..850000.00 [m] {CHLV03[1]}, 60000.00..320000.00
-        [m] {CHLV03[2]}, ROTATION 2 -> 1 REFSYS "EPSG:21781";. CoordType has no attribute to hold this
-        EPSG-code string (ilismeta16-classes.yml: only NullAxis/PiHalfAxis/Multi are own, same gap as
-        modeldef''s Explanation clause) - the grammar now accepts it (widening-only fix, no real corpus
-        file uses it yet), ModelBuilder parses and discards it rather than forcing a binding.'
+        ] ]. Example from the manual: COORD 480000.00..850000.00 [m] {CHLV03[1]}, 60000.00..320000.00
+        [m] {CHLV03[2]}, ROTATION 2 -> 1 REFSYS "EPSG:21781";. CoordType has no metamodel attribute for
+        this string (ilismeta16-classes.yml: only NullAxis/PiHalfAxis/Multi are own), so ModelBuilder keeps
+        it unquoted as the non-metamodel attribute RefSys, which CRS resolution reads before a !!@CRS
+        annotation.'
 dateTimeType:
   grammar:
     rule: dateTimeType
@@ -871,6 +871,16 @@ lineType:
         has no own metamodel class.
 
         '
+    LAStructure:
+      association: LineAttr
+      role: LAStructure
+      source:
+        field: Name
+        optional: true
+        as_forward_ref: true
+      note: 'IlisMeta16.ModelData.LineAttr: LineType <-> LAStructure:Class (0..1), fed by the optional
+        `LINE ATTRIBUTES Structure-Name` clause (RM23 §2.8.12.2, LineAttrDef; removed in INTERLIS 2.4). The
+        only Name token of lineType is this structure name: lineForm/intersectionDef are sub-rules.'
 numeric:
   grammar:
     rule: numeric

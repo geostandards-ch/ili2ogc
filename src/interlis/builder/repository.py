@@ -6,7 +6,7 @@ never become ambiguous between unrelated models; only fully qualified names cros
 
 import re
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +27,8 @@ _MODEL_NAME_RE = re.compile(r"\bMODEL\s+([A-Za-z_][A-Za-z0-9_]*)")
 # On blanked text (strings keep their quotes): from a model name to the opening quote of its VERSION string.
 _MODEL_VERSION_RE = re.compile(r'[^=;]*?\bVERSION\s*"')
 _STRING_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
+# On blanked text, right after a model header's `=`: the optional CHARSET clause, then the XMLNS string's quote.
+_XMLNS_RE = re.compile(r'\s*(?:CHARSET\s*"[^"]*"\s*;\s*)?XMLNS\s*"')
 
 # Strings, block comments and line comments, in one alternation so that a `!!` or `/*` inside a string
 # literal is not taken for a comment (and the other way round).
@@ -54,11 +56,42 @@ class IndexedModel:
 
 def _declared_models(text: str) -> Iterator[tuple[str, str | None]]:
     """Each (model name, VERSION string) a `.ili` text declares, from a text scan."""
+    for name, version, _xmlns in _declared_model_headers(text):
+        yield name, version
+
+
+def _declared_model_headers(text: str) -> Iterator[tuple[str, str | None, str | None]]:
+    """Each (model name, VERSION string, XMLNS string) a `.ili` text declares, from a text scan."""
     blanked = _strip_strings_and_comments(text)
     for match in _MODEL_NAME_RE.finditer(blanked):
         version = _MODEL_VERSION_RE.match(blanked, match.end())
         string = _STRING_RE.match(text, version.end() - 1) if version else None
-        yield match.group(1), string.group(1) if string else None
+        xmlns = None
+        equals = blanked.find("=", version.end()) if version else -1
+        if equals >= 0:
+            clause = _XMLNS_RE.match(blanked, equals + 1)
+            found = _STRING_RE.match(text, clause.end() - 1) if clause else None
+            xmlns = found.group(1) if found else None
+        yield match.group(1), string.group(1) if string else None, xmlns
+
+
+def namespace_models(paths: Iterable[Path]) -> dict[str, str]:
+    """`XMLNS` namespace -> model name, for each model of the `.ili` files and directories `paths` declaring one.
+
+    A model without `XMLNS` takes the fixed namespace `http://www.interlis.ch/xtf/2.4/<ModelName>`, not listed here.
+    """
+    found: dict[str, str] = {}
+    for path in paths:
+        files = sorted(path.glob("*.ili")) if path.is_dir() else [path]
+        for file in files:
+            try:
+                text = file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for name, _version, xmlns in _declared_model_headers(text):
+                if xmlns:
+                    found.setdefault(xmlns, name)
+    return found
 
 
 # The predefined "INTERLIS" namespace, built through the normal pipeline. ANYOID/UUIDOID/BOOLEAN are
