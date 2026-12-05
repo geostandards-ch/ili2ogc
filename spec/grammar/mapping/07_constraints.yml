@@ -802,6 +802,16 @@ term0:
       discriminant:
         attribute: Operation
         value: Or
+    PLUS:
+      target: IlisMeta16.ModelData.CompoundExpr
+      discriminant:
+        attribute: Operation
+        value: Add
+    MINUS:
+      target: IlisMeta16.ModelData.CompoundExpr
+      discriminant:
+        attribute: Operation
+        value: Sub
   attribute_bindings:
     SubExpressions:
       source:
@@ -809,9 +819,10 @@ term0:
         multi: true
       note: only constructed as CompoundExpr when at least one operator is present; pure pass-through
         to the single term1 otherwise (mirrors term()'s optional-operator pattern)
-  note: 'Conditionally produces IlisMeta16.ModelData.CompoundExpr with Operation=Or when OR is present.
-    Grammar (term0()): term1 ((OR|PLUS|MINUS) term1)*. PLUS/MINUS are not listed as CompoundExpr operations
-    in kind-values.yml - arithmetic may be handled differently, unconfirmed.'
+  note: 'Grammar (term0()): term1 ((OR|PLUS|MINUS) term1)*. Built by InterlisModelBuilder._build_operator_chain from
+    the operator tokens in order: left-associative, a run of one operator kept n-ary (a + b - c is Sub(Add(a, b), c)).
+    Add/Sub are not in the 2022-06-17 metamodel, which cannot represent + and -; see the note on
+    CompoundExpr.Operation in ilismeta16-kind-values.yml.'
 term1:
   grammar:
     rule: term1
@@ -839,9 +850,9 @@ term1:
         multi: true
       note: only constructed as CompoundExpr when at least one operator is present; pure pass-through
         to the single term2 otherwise
-  note: 'Conditionally produces IlisMeta16.ModelData.CompoundExpr with Operation=And/Mult/Div when
-    AND/MUL/DIV present. Grammar (term1()): term2 ((AND|MUL|DIV|POW) term2)*. POW is not in
-    kind-values.yml''s Operation list, unconfirmed.'
+  note: 'Grammar (term1()): term2 ((AND|MUL|DIV|POW) term2)*, built like term0 by
+    InterlisModelBuilder._build_operator_chain (a * b / c is Div(Mult(a, b), c)). POW (**) is accepted by the grammar
+    for unit formulas only; Term1 (refman 3.13) has no power operator, so the builder refuses it here.'
 term2:
   grammar:
     rule: term2

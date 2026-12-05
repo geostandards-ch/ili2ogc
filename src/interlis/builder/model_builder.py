@@ -41,6 +41,10 @@ _ASSOCIATION_ATTRIBUTE_ENTRY = SpecEntry(
     attribute_bindings={"Name": {"source": {"field": "Name"}}},
 )
 
+# `term0`/`term1` (refman 3.13 Term0/Term1): the operand rule, and each operator token's `CompoundExpr.Operation`.
+_OPERATOR_CHAIN_OPERANDS = {"term0": "term1", "term1": "term2"}
+_OPERATOR_OPERATIONS = {"OR": "Or", "PLUS": "Add", "MINUS": "Sub", "AND": "And", "MUL": "Mult", "DIV": "Div"}
+
 
 def _plain_attribute_path(text: str) -> list[str] | None:
     """`Name->Name->...` as a list of names; `None` for any other path form (indexes, `THIS`, ...)."""
@@ -919,6 +923,8 @@ class InterlisModelBuilder(
 
     # --- Strategy 2: Conditional ---
     def _build_conditional(self, ctx: ParserRuleContext, rule_name: str, entry: SpecEntry):
+        if rule_name in _OPERATOR_CHAIN_OPERANDS:
+            return self._build_operator_chain(ctx, rule_name)
         for token_or_rule, branch in (entry.when_present or {}).items():
             if not ca.has_accessor(ctx, token_or_rule):
                 continue
@@ -1633,6 +1639,28 @@ class InterlisModelBuilder(
             return
         instance.Function = f"INTERLIS.{name_token.getText()}"
         instance.Arguments = [a for a in (self.visit(arg) for arg in ctx.argument()) if a is not None]
+
+    def _build_operator_chain(self, ctx: ParserRuleContext, rule_name: str) -> Any:
+        """Build `term0`/`term1` from its operators in order: left-associative, a run of one operator n-ary.
+
+        `a * b / c` is `Div(Mult(a, b), c)`; `a AND b AND c` stays one `And` with three operands.
+        """
+        operands = [self.visit(node) for node in ca.call_list(ctx, _OPERATOR_CHAIN_OPERANDS[rule_name])]
+        tokens = [self.parser_symbolic_names[c.symbol.type] for c in ctx.getChildren() if isinstance(c, TerminalNode)]
+        if "POW" in tokens:
+            # The grammar accepts `**` here for unit formulas' sake; Term1 (refman 3.13) has no power operator.
+            raise BuildError("'**' is not an INTERLIS expression operator", rule=rule_name, ctx=ctx)
+        operations = [_OPERATOR_OPERATIONS[token] for token in tokens]
+        result = operands[0]
+        for operation, operand in zip(operations, operands[1:], strict=True):
+            if not (isinstance(result, MetaInstance) and result._source_ctx is ctx and result.Operation == operation):
+                compound = self.registry.new_instance("IlisMeta16.ModelData.CompoundExpr")
+                compound._source_ctx = ctx
+                compound.Operation = operation
+                compound.SubExpressions = [result]
+                result = compound
+            result.SubExpressions.append(operand)
+        return result
 
     def _set_runtime_param_ref(self, instance: MetaInstance, ctx: ParserRuleContext) -> None:
         """Set `RuntimeParamRef.RuntimeParam` for `PARAMETER [Model.]Name` (`factor` alt5): the last Name."""

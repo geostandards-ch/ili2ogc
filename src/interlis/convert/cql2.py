@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from interlis.convert.constraint_eval import (
+    _ARITHMETIC_SYMBOLS,
     UnsupportedExpressionError,
     _evaluate_constant,
 )
@@ -83,6 +84,12 @@ def _compile_compound(expr: MetaInstance, runtime_params: Mapping[str, Any] | No
         if len(subs) != 2:
             raise UnsupportedExpressionError(f"relational operator {op!r} needs exactly 2 operands, got {len(subs)}")
         return {"op": _RELATIONAL_OPS[op], "args": [sub_cql2(subs[0]), sub_cql2(subs[1])]}
+    if op in _ARITHMETIC_SYMBOLS:
+        # CQL2 arithmetic operators are binary: an n-ary run is folded left, as INTERLIS evaluates it.
+        result = sub_cql2(subs[0])
+        for sub in subs[1:]:
+            result = {"op": _ARITHMETIC_SYMBOLS[op], "args": [result, sub_cql2(sub)]}
+        return result
     if op == "And":
         return {"op": "and", "args": [sub_cql2(sub) for sub in subs]}
     if op == "Or":

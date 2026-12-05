@@ -324,6 +324,8 @@ def _satisfied(expr: Any) -> Schema:
 def _unsupported(expr: MetaInstance) -> UnsupportedExpressionError:
     qualified = expr._qualified_class
     if qualified.endswith("CompoundExpr"):
+        if expr.Operation in ("Add", "Sub", "Mult", "Div"):
+            return UnsupportedExpressionError(f"arithmetic operator {expr.Operation!r} has no JSON Schema counterpart")
         return UnsupportedExpressionError(f"operator {expr.Operation!r} needs numeric-domain context")
     if qualified.endswith("UnaryExpr"):
         return UnsupportedExpressionError(f"unary operator {expr.Operation!r} is not supported")

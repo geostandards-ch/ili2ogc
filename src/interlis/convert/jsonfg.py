@@ -1050,7 +1050,7 @@ def _object_to_feature(
 
 _UNSET = object()
 
-_ARITHMETIC_OPS = {"Mult", "Div", "Plus", "Minus"}
+_ARITHMETIC_OPS = {"Add", "Sub", "Mult", "Div"}
 
 
 class _ObjView(dict):
