@@ -6,6 +6,7 @@ inline-SVG render. `Fill.hatch`/`Stroke.casing`/`centerLine` are not built: pyca
 
 import base64
 import math
+import re
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -184,6 +185,18 @@ def meters(value: float | None) -> UnitValue | None:
     return UnitValue(value=value, unit=UnitType.METERS)
 
 
+def _paper_length(value: Any) -> Any:
+    """A paper length (number or CQL2 expression) in the symbolizer's unit, as `meters` does for a number.
+
+    An expression is divided rather than multiplied: MapServer takes the literal of an SLD arithmetic function as a
+    fixed value, which is then a hairline instead of a line thousands of pixels wide.
+    """
+    if value is None or _is_number(value):
+        return meters(value)
+    factor = _PX_PER_M or _MM_PER_M
+    return {"op": "/", "args": [value, float(f"{1 / factor:.12g}")]} if factor else value
+
+
 def degrees(value: float | None) -> Angle | None:
     return None if value is None else Angle(value=value, unit=AngleUnit.DEGREES)
 
@@ -201,7 +214,7 @@ def polyline_sign_to_stroke(
     *,
     color: RGBColor | None = None,
     opacity: float | None = None,
-    width: float | None = None,
+    width: Any = None,
     join: str | None = None,
     cap: str | None = None,
     dash_pattern: list[float] | None = None,
@@ -213,7 +226,7 @@ def polyline_sign_to_stroke(
     return Stroke(
         color=color,
         opacity=opacity,
-        width=meters(width),
+        width=_paper_length(width),
         join=join,
         cap=cap,
         dash_pattern=_dash_pixels(dash_pattern, width) if dash_pattern else None,
@@ -227,9 +240,14 @@ def surface_sign_to_fill(
     return Fill(color=fill_color, opacity=opacity, pattern=pattern)
 
 
-def font_symbol_text_to_graphic(*, character: str, font_face: str | None = None) -> TextGraphic:
-    """Build a `TextGraphic` for a text `FontSymbol` (`Font.Type = text`) - the character stands in for the glyph."""
-    return TextGraphic(text=character, font=Font(face=font_face))
+def font_symbol_text_to_graphic(
+    *, character: str, font_face: str | None = None, size: float | None = None
+) -> TextGraphic:
+    """Build a `TextGraphic` for a text `FontSymbol` (`Font.Type = text`) - the character stands in for the glyph.
+
+    `size` is the symbol's scale: font symbols are defined for size 1.0, so it is the glyph's height on paper.
+    """
+    return TextGraphic(text=character, font=Font(face=font_face, size=meters(size)))
 
 
 def text_sign_to_label(
@@ -635,11 +653,15 @@ def _svg_boundary_path_d(node: RawNode) -> str | None:
     return f"{d} Z" if d is not None else None
 
 
-def font_symbol_geometry_to_svg_data_uri(library: SignLibrary, symbol_obj: XtfObject) -> str | None:
+def font_symbol_geometry_to_svg_data_uri(
+    library: SignLibrary, symbol_obj: XtfObject, size: float | None = None
+) -> str | None:
     """Render a `FontSymbol`'s composite geometry as an inline `data:image/svg+xml` URI.
 
     Covers what the circle builder does not. The fixed `viewBox="-0.5 -0.5 1 1"` follows the model's "size 1.0,
     scale 1.0" convention; a surface's 2nd+ boundary is a hole (`evenodd`). `LineAttrs` is not read (hairline stroke).
+    Under a paper unit, `size` (the symbol's scale) becomes the SVG's own width and height: SE draws an external
+    graphic without `se:Size` at that size, and `se:Size` alone cannot carry a scale relative to it.
     """
     occurrences = symbol_obj.attributes.get("Geometry") or []
     if not occurrences:
@@ -676,9 +698,17 @@ def font_symbol_geometry_to_svg_data_uri(library: SignLibrary, symbol_obj: XtfOb
             layers.append(f'<path d="{joined_d}" fill="{_rgb_to_hex(fill)}" fill-rule="evenodd"/>')
         else:
             return None
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 -0.5 1 1">{"".join(layers)}</svg>'
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg"{_svg_size(size)} viewBox="-0.5 -0.5 1 1">{"".join(layers)}</svg>'
     encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return f"data:image/svg+xml;base64,{encoded}"
+
+
+def _svg_size(size: float | None) -> str:
+    """`width`/`height` attributes for a symbol of `size` paper metres, in the paper unit in force (else none)."""
+    if size is None or not (_PX_PER_M or _MM_PER_M):
+        return ""
+    length = f"{size * _PX_PER_M:.6g}" if _PX_PER_M else f"{size * _MM_PER_M:.6g}mm"
+    return f' width="{length}" height="{length}"'
 
 
 def symbol_sign_object_to_marker(
@@ -694,30 +724,30 @@ def symbol_sign_object_to_marker(
     _color, opacity = library.resolve_color(obj, "Color")
     elements: list[Any] | None = None
     symbol_obj = library.resolve_ref(obj, "Symbol")
+    scale_text = library.scalar(obj, "Scale")
+    size = (float(scale_text) if scale_text else 1.0) * (scale if scale is not None else 1.0)
     if symbol_obj is not None:
         font_obj = library.resolve_ref(symbol_obj, "Font")
         font_type = library.scalar(font_obj, "Type") if font_obj is not None else None
         if font_type == "text" and font_obj is not None:
             ucs4 = library.scalar(symbol_obj, "UCS4")
             if ucs4:
-                elements = [
-                    font_symbol_text_to_graphic(character=chr(int(ucs4)), font_face=library.scalar(font_obj, "Name"))
-                ]
+                face = library.scalar(font_obj, "Name")
+                elements = [font_symbol_text_to_graphic(character=chr(int(ucs4)), font_face=face, size=size)]
         elif font_type == "symbol":
-            scale_text = library.scalar(obj, "Scale")
-            size = (float(scale_text) if scale_text else 1.0) * (scale if scale is not None else 1.0)
             elements = (
                 font_symbol_geometry_to_circle_graphics(library, symbol_obj, scale=size)
                 or font_symbol_geometry_to_polygon_graphics(library, symbol_obj, scale=size)
                 or font_symbol_geometry_to_image_graphics(symbol_obj)
             )
             if elements is None:
-                svg_uri = font_symbol_geometry_to_svg_data_uri(library, symbol_obj)
+                svg_uri = font_symbol_geometry_to_svg_data_uri(library, symbol_obj, size)
                 if svg_uri is not None:
                     elements = [ImageGraphic(image=Resource(uri=svg_uri, type="image/svg+xml"))]
-    if scale not in (None, 1.0) and any(isinstance(e, (ImageGraphic, TextGraphic)) for e in elements or []):
+    external = [e for e in elements or [] if isinstance(e, ImageGraphic) and not e.image.uri.startswith("data:")]
+    if size != 1.0 and external:
         warnings.warn(
-            f"SymbolSign {library.scalar(obj, 'Name')!r}: Scale has no counterpart for an image or glyph symbol, "
+            f"SymbolSign {library.scalar(obj, 'Name')!r}: Scale has no counterpart for an external image symbol, "
             "drawn at its own size",
             stacklevel=2,
         )
@@ -793,12 +823,14 @@ def surface_sign_object_border_to_stroke(library: SignLibrary, obj: XtfObject) -
     return polyline_sign_object_to_stroke(library, border_obj) if border_obj is not None else None
 
 
-def polyline_sign_object_to_stroke(library: SignLibrary, obj: XtfObject, width: float | None = None) -> Stroke:
+def polyline_sign_object_to_stroke(library: SignLibrary, obj: XtfObject, width: Any = None) -> Stroke:
     """Build a `Stroke` from a real `PolylineSign` data object's `Color` and `Style` (width/join/cap/dash pattern).
 
     `PolylineSign.Color` and the `LineStyle`'s own `Color` are separate associations: the former wins, the latter
-    is the fallback. `width`, the drawing rule's `Width`, replaces the style's total width (dashes scale with it).
+    is the fallback. `width`, the drawing rule's `Width` (a number or a CQL2 expression), replaces the style's total
+    width; dashes scale with it, so a dashed line only takes a fixed one.
     """
+    _warn_undrawn_polyline_parts(library, obj)
     color, opacity = library.resolve_color(obj, "Color")
     style_width = join = cap = dashes = None
     style_obj = library.resolve_ref(obj, "Style")
@@ -815,6 +847,10 @@ def polyline_sign_object_to_stroke(library: SignLibrary, obj: XtfObject, width: 
             cap = library.scalar(attrs_obj, "Caps")
         if style_obj.qualified_class.endswith("LineStyle_Dashed"):
             dashes = library.dash_pattern(style_obj)
+            if width is not None and not _is_number(width):
+                raise UnsupportedExpressionError(
+                    "signature parameter Width from an attribute on a dashed line: SLD dash lengths are fixed numbers"
+                )
     return polyline_sign_to_stroke(
         color=color,
         opacity=opacity,
@@ -823,6 +859,22 @@ def polyline_sign_object_to_stroke(library: SignLibrary, obj: XtfObject, width: 
         cap=cap,
         dash_pattern=dashes,
     )
+
+
+def _warn_undrawn_polyline_parts(library: SignLibrary, obj: XtfObject) -> None:
+    """Warn about the parts of a `PolylineSign` a `Stroke` does not draw: a line offset, start and end symbols.
+
+    SE's `PerpendicularOffset` is not used for the offset: the model does not say on which side a positive one lies.
+    """
+    name = library.scalar(obj, "Name")
+    style_nodes = obj.attributes.get("Style") or []
+    for assoc in style_nodes[0].children if style_nodes else []:
+        offset = next((c.text for c in assoc.children if c.tag == "Offset"), None)
+        if offset and float(offset) != 0:
+            warnings.warn(f"PolylineSign {name!r}: Offset {offset} has no counterpart, drawn on the axis", stacklevel=3)
+    for role in ("StartSymbol", "EndSymbol"):
+        if obj.attributes.get(role):
+            warnings.warn(f"PolylineSign {name!r}: {role} has no SLD counterpart, not drawn", stacklevel=3)
 
 
 def _pattern_stroke(library: SignLibrary, style_obj: XtfObject) -> Stroke:
@@ -861,8 +913,7 @@ def _symbol_sign_kwargs(library: SignLibrary, obj: XtfObject, params: dict[str, 
 
 
 def _polyline_sign_kwargs(library: SignLibrary, obj: XtfObject, params: dict[str, Any], attrs: dict) -> dict[str, Any]:
-    width = _literal_number(params.get("Width"), "Width")
-    return {"stroke": polyline_sign_object_to_stroke(library, obj, width)}
+    return {"stroke": polyline_sign_object_to_stroke(library, obj, params.get("Width"))}
 
 
 def _surface_sign_kwargs(library: SignLibrary, obj: XtfObject, params: dict[str, Any], attrs: dict) -> dict[str, Any]:
@@ -1171,7 +1222,8 @@ def write_sld(style: Style) -> str:
     """Write `style` to SLD, working around the SLD writer's lack of attribute-driven rotation.
 
     A text's or a marker graphic's orientation read from an attribute is stripped before writing, then re-added to
-    the XML as an `se:Rotation` expression (`ogc:PropertyName`, `ogc:Function name="Mul"`, ...).
+    the XML as an `se:Rotation` expression (`ogc:PropertyName`, `ogc:Function name="Sub"`, ...). A symbol rendered
+    to SVG also gets its own size as `se:Size`: `ImageGraphic` has no size, and QGIS draws a graphic without one at 0.
     """
     pending: dict[str, dict[str, Any]] = {}
     patched_rules = []
@@ -1201,7 +1253,35 @@ def write_sld(style: Style) -> str:
 
     raw = get_codec("sld").write(style.model_copy(update={"styling_rules": patched_rules}))
     xml = raw if isinstance(raw, str) else raw.decode()
-    return _inject_dynamic_rotations(xml, pending) if pending else xml
+    xml = _inject_dynamic_rotations(xml, pending) if pending else xml
+    return _size_rendered_symbols(xml) if _SVG_DATA_URI in xml else xml
+
+
+_SVG_DATA_URI = "data:image/svg+xml;base64,"
+
+
+def _size_rendered_symbols(sld_xml: str) -> str:
+    """Add `se:Size` to each graphic drawn by an SVG of ours that states its size in pixels (see `_svg_size`)."""
+    root = etree.fromstring(sld_xml.encode("utf-8"))
+    for graphic in root.iter(f"{{{_SE_NS}}}Graphic"):
+        resource = graphic.find(f"{{{_SE_NS}}}ExternalGraphic/{{{_SE_NS}}}OnlineResource")
+        href = resource.get("{http://www.w3.org/1999/xlink}href", "") if resource is not None else ""
+        if not href.startswith(_SVG_DATA_URI) or graphic.find(f"{{{_SE_NS}}}Size") is not None:
+            continue
+        match = re.search(r'<svg [^>]*\bheight="([0-9.]+)"', base64.b64decode(href[len(_SVG_DATA_URI) :]).decode())
+        if match is None:
+            continue
+        size = etree.Element(f"{{{_SE_NS}}}Size")
+        size.text = match.group(1)
+        # SE 1.1.0 Graphic sequence ends Opacity?, Size?, Rotation?, AnchorPoint?, Displacement?.
+        after = next(
+            (c for c in graphic if etree.QName(c).localname in ("Rotation", "AnchorPoint", "Displacement")), None
+        )
+        if after is None:
+            graphic.append(size)
+        else:
+            after.addprevious(size)
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8").decode()
 
 
 _OGC_ARITHMETIC = {"+": "Add", "-": "Sub", "*": "Mul", "/": "Div"}
