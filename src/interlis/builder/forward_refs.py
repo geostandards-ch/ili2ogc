@@ -4,6 +4,7 @@
 ModelRepository, in the imported model's table; unfindable names become UnresolvedNamedReference.
 """
 
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,6 +52,8 @@ class SymbolTable:
         self._by_short_name: dict[str, list[Any]] = {}
         # Models imported via `IMPORTS UNQUALIFIED`, per importing MODEL (e.g. {"Foo": ["INTERLIS"]}).
         self.unqualified_imports: dict[str, list[str]] = {}
+        # Every model a MODEL imports, keyed by the MODELs of this file (e.g. {"Foo": {"INTERLIS", "Units"}}).
+        self.imports: dict[str, set[str]] = {}
 
     def register(self, qualified_name: str, instance: Any) -> None:
         self._qualified[qualified_name] = instance
@@ -133,6 +136,7 @@ class ForwardRefResolver:
         # MODEL currently being built, stamped on each pending ref that
         # doesn't name its own `home_model` (models are built one after another).
         self.current_model: str | None = None
+        self._reported_imports: set[tuple[str | None, str]] = set()
 
     def register_pending(self, ref: ForwardRef, container: Any, field: str) -> None:
         if ref.home_model is None:
@@ -166,6 +170,8 @@ class ForwardRefResolver:
             return UnresolvedNamedReference(ref.name, reason="external_import")
         found = self.symbol_table.resolve(ref.name, kind_hint=kind_hint, home_model=ref.home_model)
         if found is not None:
+            if "." in ref.name and ref.name.split(".", 1)[0] in self.symbol_table.imports:
+                self._check_imported(ref)
             return found
         if "." in ref.name:
             if not self.symbol_table.has_prefix(ref.name):
@@ -175,6 +181,7 @@ class ForwardRefResolver:
                     prefix = ref.name.split(".", 1)[0]
                     found = repository.resolve_external(prefix, ref.name, kind_hint)
                     if found is not None:
+                        self._check_imported(ref)
                         return found
                 return UnresolvedNamedReference(ref.name, reason="external_import")
             if ref.graceful:
@@ -205,6 +212,24 @@ class ForwardRefResolver:
                     if found is not None:
                         return found
         return UnresolvedNamedReference(ref.name, reason="external_import")
+
+    def _check_imported(self, ref: ForwardRef) -> None:
+        """Warn when a name qualified with another model is resolved although its MODEL does not import that model.
+
+        Reference manual 3.5.1: a model imported only through another import is not visible; ili2c refuses it.
+        """
+        model = ref.name.split(".", 1)[0]
+        imports = self.symbol_table.imports.get(ref.home_model or "")
+        if imports is None or model in imports or model in (ref.home_model, "INTERLIS"):
+            return
+        if (ref.home_model, model) in self._reported_imports:
+            return
+        self._reported_imports.add((ref.home_model, model))
+        warnings.warn(
+            f"[BUILD-IMPORT-INDIRECT] MODEL {ref.home_model} refers to {ref.name} but does not import MODEL {model}"
+            f" - add it to the IMPORTS of {ref.home_model}",
+            stacklevel=2,
+        )
 
     def _resolve_via_topic_extends(self, ref: ForwardRef, kind_hint, repository=None) -> Any | None:
         """Resolve an unqualified name through the enclosing TOPIC's qualified EXTENDS target.

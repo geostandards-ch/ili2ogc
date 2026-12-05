@@ -225,7 +225,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     _describe(model)
 
     if caught and not args.quiet:
-        _warn(f"{len(caught)} warning(s) (known spec gaps):")
+        _warn(f"{len(caught)} warning(s):")
         for w in caught:
             print(f"  {w.message}", file=sys.stderr)
 
