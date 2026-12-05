@@ -31,7 +31,8 @@ class HeaderModelStatus:
     name: str
     version: str | None
     uri: str | None
-    status: str  # "builtin" | "available" | "indexed_but_failed" | "missing" | "no_repo"
+    status: str  # "builtin" | "available" | "other_version" | "indexed_but_failed" | "missing" | "no_repo"
+    found_version: str | None = None
 
 
 def header_completeness(transfer: XtfTransfer, repository) -> list[HeaderModelStatus]:
@@ -41,7 +42,12 @@ def header_completeness(transfer: XtfTransfer, repository) -> list[HeaderModelSt
     """
     if repository is None:
         return [HeaderModelStatus(name=m.name, version=m.version, uri=m.uri, status="no_repo") for m in transfer.models]
-    return [
-        HeaderModelStatus(name=m.name, version=m.version, uri=m.uri, status=repository.availability(m.name))
-        for m in transfer.models
-    ]
+    statuses = []
+    for m in transfer.models:
+        status, found = repository.availability(m.name), None
+        indexed = repository.indexed(m.name)
+        if status == "available" and m.version and indexed is not None and indexed.model_version != m.version:
+            # XTF 2.3 names the model VERSION the data was written against; another one may define other attributes.
+            status, found = "other_version", indexed.model_version
+        statuses.append(HeaderModelStatus(m.name, m.version, m.uri, status, found))
+    return statuses

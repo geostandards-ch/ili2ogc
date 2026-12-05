@@ -51,7 +51,7 @@ from interlis.diagnostics import (
     similar_rules,
 )
 from interlis.metamodel.instance import MetaInstance
-from interlis.runtime.parse import meta_attribute_comments_in_file, parse_file
+from interlis.runtime.parse import ili_version, meta_attribute_comments_in_file, parse_file, read_ili_text
 from interlis.xtf.crs import fallback_crs
 from interlis.xtf.jsonfg_validate import validate_jsonfg
 from interlis.xtf.model_resolution import header_completeness, header_model_lookup, root_model_names
@@ -662,11 +662,19 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
     transfer = read_skeleton(xtf_path) if args.stream else parse_xtf(xtf_path)
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
+    if repository is not None:
+        repository.expect_transfer(transfer.ili_version, {m.name: m.version for m in transfer.models if m.version})
 
     resolved = _resolve_schema_model_path(xtf_path, transfer, args, repository)
     if isinstance(resolved, ExitCode):
         return resolved
     model_path, root_model_name = resolved
+    model_language = ili_version(read_ili_text(model_path))
+    if transfer.ili_version and model_language and model_language != transfer.ili_version and not args.quiet:
+        _warn(
+            f"[XTF-ILI-VERSION-MIXED] {xtf_path.name} is encoded in INTERLIS {transfer.ili_version}, its model "
+            f"{model_path.name} is INTERLIS {model_language} - neither reference manual defines that encoding"
+        )
 
     tree, syntax_errors = parse_file(model_path)
     if syntax_errors:
@@ -694,6 +702,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
             f"{len(header_status) - len(incomplete)}/{len(header_status)} resolved"
         )
         for s in incomplete:
+            if s.status == "other_version":
+                print(
+                    f"  [XTF-HEADER-MODEL-VERSION] {s.name} VERSION={s.version!r} not in --repo, "
+                    f"validated against VERSION={s.found_version!r}"
+                )
+                continue
             label = {"missing": "not in --repo", "indexed_but_failed": "found but failed to build"}[s.status]
             print(f"  [{label}] {s.name} VERSION={s.version!r} URI={s.uri!r}")
         print()

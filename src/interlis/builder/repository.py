@@ -8,6 +8,7 @@ import re
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,9 @@ from interlis.runtime.parse import (
 # `CONTRACTED? (TYPE | REFSYSTEM | SYMBOLOGY)? MODEL Name`: MODEL is always directly followed by the Name,
 # whatever optional keyword precedes it.
 _MODEL_NAME_RE = re.compile(r"\bMODEL\s+([A-Za-z_][A-Za-z0-9_]*)")
+# On blanked text (strings keep their quotes): from a model name to the opening quote of its VERSION string.
+_MODEL_VERSION_RE = re.compile(r'[^=;]*?\bVERSION\s*"')
+_STRING_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 # Strings, block comments and line comments, in one alternation so that a `!!` or `/*` inside a string
 # literal is not taken for a comment (and the other way round).
@@ -30,8 +34,31 @@ _STRING_OR_COMMENT_RE = re.compile(r'"(?:[^"\\]|\\.)*"|/\*.*?\*/|!![^\n]*', re.D
 
 
 def _strip_strings_and_comments(text: str) -> str:
-    """Blank out string literals and comments, so a prose "MODEL X" in a comment never indexes a model."""
-    return _STRING_OR_COMMENT_RE.sub(" ", text)
+    """Blank out string literals and comments, so a prose "MODEL X" in a comment never indexes a model.
+
+    Offsets are kept and strings keep their quotes, so a position found here reads the original text.
+    """
+    return _STRING_OR_COMMENT_RE.sub(
+        lambda m: f'"{" " * (len(m.group(0)) - 2)}"' if m.group(0)[0] == '"' else " " * len(m.group(0)), text
+    )
+
+
+@dataclass(frozen=True)
+class IndexedModel:
+    """One file declaring a model: its INTERLIS language version and the model's own VERSION."""
+
+    path: Path
+    ili_version: str | None
+    model_version: str | None
+
+
+def _declared_models(text: str) -> Iterator[tuple[str, str | None]]:
+    """Each (model name, VERSION string) a `.ili` text declares, from a text scan."""
+    blanked = _strip_strings_and_comments(text)
+    for match in _MODEL_NAME_RE.finditer(blanked):
+        version = _MODEL_VERSION_RE.match(blanked, match.end())
+        string = _STRING_RE.match(text, version.end() - 1) if version else None
+        yield match.group(1), string.group(1) if string else None
 
 
 # The predefined "INTERLIS" namespace, built through the normal pipeline. ANYOID/UUIDOID/BOOLEAN are
@@ -60,14 +87,15 @@ _BUILTIN_SOURCES = {"INTERLIS": _PREDEFINED_INTERLIS_SOURCE}
 class ModelRepository:
     """Index a set of directories by declared MODEL/REFSYSTEM name and INTERLIS version, via a text scan.
 
-    The declared name cannot be taken from the file name, which may differ from it. A model published in both
-    INTERLIS 2.3 and 2.4 (e.g. `StandardSymbology`) is imported in the version of the importing file.
+    The declared name cannot be taken from the file name, which may differ from it. Among files declaring the same
+    name, the one in the INTERLIS version of the importing file (or of the transfer) is taken, then the model
+    VERSION a transfer header asks for (`expect_transfer`), then the first found in directory order.
     """
 
     def __init__(self, search_dirs: list[Path]):
         self._index: dict[str, Path] = {}
-        # model name -> {INTERLIS version: path}; first found wins per version
-        self._variants: dict[str, dict[str | None, Path]] = {}
+        # model name -> every file declaring it, in directory order
+        self._variants: dict[str, list[IndexedModel]] = {}
         for directory in search_dirs:
             for path in sorted(Path(directory).glob("*.ili")):
                 try:
@@ -75,10 +103,12 @@ class ModelRepository:
                 except OSError:
                     continue
                 version = ili_version(text)
-                for match in _MODEL_NAME_RE.finditer(_strip_strings_and_comments(text)):
+                for name, model_version in _declared_models(text):
                     # first found wins: a text-scan false positive must not overwrite a correct entry
-                    self._index.setdefault(match.group(1), path)
-                    self._variants.setdefault(match.group(1), {}).setdefault(version, path)
+                    self._index.setdefault(name, path)
+                    self._variants.setdefault(name, []).append(IndexedModel(path, version, model_version))
+        # model name -> VERSION a transfer header declares for it
+        self._expected_model_versions: dict[str, str] = {}
         # (model name, file) -> SymbolTable (possibly still being built), or None if failed (never retried)
         self._cache: dict[tuple[str, Path | None], Any] = {}
         self._prebuilt: dict[str, Any] = {}
@@ -97,10 +127,23 @@ class ModelRepository:
 
         Among versions, the one of the file being built (else of the root build) is preferred.
         """
-        variants = self._variants.get(model_name)
-        if not variants:
+        entry = self.indexed(model_name)
+        return entry.path if entry is not None else None
+
+    def indexed(self, model_name: str) -> IndexedModel | None:
+        """The file `path_for` picks, with its versions."""
+        entries = self._variants.get(model_name)
+        if not entries:
             return None
-        return variants.get(self._wanted_version(), self._index[model_name])
+        wanted = self._wanted_version()
+        candidates = [e for e in entries if e.ili_version == wanted] or entries
+        expected = self._expected_model_versions.get(model_name)
+        return next((e for e in candidates if e.model_version == expected), candidates[0])
+
+    def expect_transfer(self, ili_version: str | None, model_versions: dict[str, str]) -> None:
+        """Resolve models as a transfer needs them: in its encoding's INTERLIS version, at its header's VERSIONs."""
+        self._root_version = ili_version
+        self._expected_model_versions = dict(model_versions)
 
     @contextmanager
     def building(self, version: str | None) -> Iterator[None]:
@@ -119,7 +162,7 @@ class ModelRepository:
     def _warn_if_mixed(self, model_name: str, path: Path) -> None:
         """Warn when a model is imported from a file of another INTERLIS version than the importing one."""
         wanted = self._wanted_version()
-        found = next((v for v, p in self._variants.get(model_name, {}).items() if p == path), None)
+        found = next((e.ili_version for e in self._variants.get(model_name, []) if e.path.resolve() == path), None)
         if wanted is None or found is None or wanted == found or (wanted, model_name) in self._reported_mixes:
             return
         self._reported_mixes.add((wanted, model_name))
@@ -137,9 +180,9 @@ class ModelRepository:
         """
         if self._names_by_path is None:
             by_path: dict[Path, list[str]] = {}
-            for name, variants in self._variants.items():
-                for indexed in variants.values():
-                    by_path.setdefault(indexed.resolve(), []).append(name)
+            for name, entries in self._variants.items():
+                for entry in entries:
+                    by_path.setdefault(entry.path.resolve(), []).append(name)
             self._names_by_path = by_path
         return self._names_by_path.get(path.resolve(), [])
 

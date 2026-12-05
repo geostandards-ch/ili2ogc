@@ -83,3 +83,77 @@ def test_conversion_commands_print_the_mixture(both_versions, tmp_path, capsys):
 def test_ili_version_reads_the_header_after_comments():
     assert ili_version("!! comment\n/* block */\nINTERLIS 2.3;\nMODEL M") == "2.3"
     assert ili_version("MODEL M") is None
+
+
+def _transfer_23(model_version: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">\n'
+        f'<HEADERSECTION SENDER="t" VERSION="2.3"><MODELS><MODEL NAME="Base" VERSION="{model_version}" '
+        'URI="http://x"/></MODELS></HEADERSECTION>\n'
+        '<DATASECTION><Base.T BID="b1"><Base.T.C TID="o1"><Old>x</Old></Base.T.C></Base.T></DATASECTION>'
+        "</TRANSFER>\n"
+    )
+
+
+_TRANSFER_24 = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" '
+    'xmlns="http://www.interlis.ch/xtf/2.4/Base"><ili:headersection><ili:models><ili:model>Base</ili:model>'
+    '</ili:models></ili:headersection><ili:datasection><T ili:bid="b1"><C ili:tid="o1"><New>x</New></C></T>'
+    "</ili:datasection></ili:transfer>\n"
+)
+
+
+@pytest.fixture
+def two_23_versions(tmp_path: Path) -> list[Path]:
+    """`Base` in INTERLIS 2.3 at VERSION "1" (attribute `Old`) and "2" (attribute `Other`), in two directories."""
+    dirs = [tmp_path / "r1", tmp_path / "r2"]
+    for directory, model_version, attribute in zip(dirs, ("1", "2"), ("Old", "Other"), strict=True):
+        directory.mkdir()
+        body = f"  TOPIC T = CLASS C = {attribute}: MANDATORY TEXT*10; END C; END T;"
+        source = _model("2.3", "Base", body).replace('VERSION "1"', f'VERSION "{model_version}"')
+        (directory / "Base.ili").write_text(source)
+    return dirs
+
+
+def test_the_repository_indexes_each_model_version(two_23_versions):
+    entries = ModelRepository(two_23_versions)._variants["Base"]
+    assert [(e.ili_version, e.model_version) for e in entries] == [("2.3", "1"), ("2.3", "2")]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["v1-first", "v2-first"])
+def test_validate_xtf_takes_the_header_model_version(two_23_versions, tmp_path, capsys, reverse):
+    transfer = tmp_path / "data.xtf"
+    transfer.write_text(_transfer_23("1"))
+    dirs = two_23_versions[::-1] if reverse else two_23_versions
+    code = main(["validate-xtf", str(transfer), *[a for d in dirs for a in ("--repo", str(d))]])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "1/1 header models resolved" in out
+
+
+def test_validate_xtf_reports_a_header_version_not_in_the_repository(two_23_versions, tmp_path, capsys):
+    transfer = tmp_path / "data.xtf"
+    transfer.write_text(_transfer_23("3"))
+    main(["validate-xtf", str(transfer), "--repo", str(two_23_versions[0])])
+    out = capsys.readouterr().out
+    assert "[XTF-HEADER-MODEL-VERSION] Base VERSION='3' not in --repo, validated against VERSION='1'" in out
+    assert "0/1 header models resolved" in out
+
+
+def test_validate_xtf_takes_the_encoding_version_and_reports_a_mixture(both_versions, tmp_path, capsys):
+    transfer = tmp_path / "data.xtf"
+    transfer.write_text(_TRANSFER_24)
+    assert main(["validate-xtf", str(transfer), *[a for d in both_versions for a in ("--repo", str(d))]]) == 0
+    assert "XTF-ILI-VERSION-MIXED" not in capsys.readouterr().err
+    main(["validate-xtf", str(transfer), "--repo", str(both_versions[0])])
+    assert "[XTF-ILI-VERSION-MIXED] data.xtf is encoded in INTERLIS 2.4" in capsys.readouterr().err
+
+
+def test_an_xtf_24_transfer_states_its_version_through_its_namespace(tmp_path):
+    from interlis.xtf.parse import parse_xtf
+
+    path = tmp_path / "data.xtf"
+    path.write_text(_TRANSFER_24)
+    assert parse_xtf(path).ili_version == "2.4"
+    path.write_text(_transfer_23("1"))
+    assert parse_xtf(path).ili_version == "2.3"

@@ -16,6 +16,8 @@ def _strip_ns(tag: str) -> str:
 
 
 _DELETE_OBJECT_TAG = "{http://www.interlis.ch/xtf/2.4/INTERLIS}delete"
+# Namespace of the root `transfer` element -> transfer encoding (= INTERLIS language) version.
+_ENCODING_BY_NAMESPACE = {"http://www.interlis.ch/INTERLIS2.3": "2.3", "http://www.interlis.ch/xtf/2.4/INTERLIS": "2.4"}
 
 
 def _model_name_from_tag(tag: str) -> str | None:
@@ -137,6 +139,7 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
             upper_tag = tag.upper()
             if parent_role is None:
                 role = "transfer"
+                ili_version = _ENCODING_BY_NAMESPACE.get(elem.tag[1:].split("}", 1)[0]) if elem.tag[:1] == "{" else None
             elif parent_role == "transfer":
                 role = (
                     "headersection"
@@ -214,7 +217,8 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
         elif role == "headersection":
             if sender is None:  # not already set via the XTF 2.4 "sender" child role above
                 sender = _get_attr_ci(elem, "SENDER")
-            ili_version = _get_attr_ci(elem, "VERSION")
+            # XTF 2.3 states it as HEADERSECTION VERSION; XTF 2.4 only through the namespace.
+            ili_version = _get_attr_ci(elem, "VERSION") or ili_version
             yield ("header", (sender, ili_version, models))
 
 

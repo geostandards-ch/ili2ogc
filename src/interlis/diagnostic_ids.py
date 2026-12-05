@@ -165,6 +165,14 @@ REGISTRY: dict[str, tuple[str, str]] = {
         "C",
         "a model imports a model found only in another INTERLIS version (2.3 vs 2.4) - ili2c refuses the mixture",
     ),
+    "XTF-ILI-VERSION-MIXED": (
+        "C",
+        "a transfer encoded in one INTERLIS version (2.3/2.4) validated against a model of the other",
+    ),
+    "XTF-HEADER-MODEL-VERSION": (
+        "C",
+        "the model VERSION an XTF 2.3 header names is not in --repo; another version of the model is used",
+    ),
     "BUILD-TRANSLATION-BASE-MISSING": (
         "C",
         "a TRANSLATION OF base model did not resolve - provide its directory via --repo",
