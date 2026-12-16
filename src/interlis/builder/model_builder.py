@@ -82,6 +82,7 @@ class InterlisModelBuilder(
         self.repository = repository if repository is not None else ModelRepository([])
         self.symbol_table = SymbolTable()
         self.forward_refs = ForwardRefResolver(self.symbol_table)
+        self.forward_refs.current_topic = self._current_topic_name
         self.parser_symbolic_names = InterlisParser.symbolicNames
         self._construction_stack: list[dict] = []
         self._parent_stack: list[MetaInstance] = []
@@ -985,6 +986,10 @@ class InterlisModelBuilder(
                     self._set_predefined_function_call(instance, ctx)
                 if rule_name == "factor" and token_or_rule == "PARAMETER":
                     self._set_runtime_param_ref(instance, ctx)
+                if rule_name == "oIDType":
+                    # The metamodel has no OID type beside AnyOIDType: `OID TEXT*16` builds a plain TextType, so the
+                    # transfer encoding (an OID value is written differently from text) needs this marker.
+                    instance._oid_type = True
             return instance
 
         # No when_present branch matched: plain pass-through. The rule's attribute_bindings describe the matched
@@ -1145,6 +1150,13 @@ class InterlisModelBuilder(
         if not refs:
             return None
         return refs[0].getText()
+
+    def _current_topic_name(self) -> str | None:
+        """Return the name of the TOPIC enclosing the current construction, if any."""
+        for inst in reversed(self._parent_stack):
+            if inst._qualified_class == "IlisMeta16.ModelData.SubModel":
+                return getattr(inst, "Name", None)
+        return None
 
     def _current_model_name(self) -> str | None:
         """Return the name of the MODEL enclosing the current construction (disambiguates multi-MODEL files)."""

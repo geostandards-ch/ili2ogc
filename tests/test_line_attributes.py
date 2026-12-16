@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from interlis.cli import main
+from interlis.runtime.parse import parse_file
 
 FIXTURE = Path(__file__).parent / "fixtures" / "line_attributes"
 _FUZZY = "<LINEATTR><L.T.LAttrs><LArt>fuzzy</LArt></L.T.LAttrs></LINEATTR>"
@@ -56,7 +57,7 @@ def _convert(tmp_path, xtf_text: str) -> dict:
 
 def test_line_attributes_follow_rm23_surface_boundary_and_edge(tmp_path):
     (feature,) = _convert(tmp_path, (FIXTURE / "data.xtf").read_text())["features"]
-    (boundary,) = feature["properties"]["Geometry_SurfaceBoundary"]
+    (boundary,) = feature["properties"]["Geometry.SurfaceBoundary"]
     assert [(line["LineAttrs"], line["Geometry"]["coordinates"]) for line in boundary["Lines"]] == [
         ({"LArt": "welldefined"}, [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0]]),
         ({"LArt": "fuzzy"}, [[20.0, 20.0], [10.0, 10.0]]),
@@ -66,7 +67,7 @@ def test_line_attributes_follow_rm23_surface_boundary_and_edge(tmp_path):
 def test_edges_with_equal_line_attributes_form_one_edge(tmp_path):
     xtf = (FIXTURE / "data.xtf").read_text().replace("<LArt>fuzzy", "<LArt>welldefined")
     (feature,) = _convert(tmp_path, xtf)["features"]
-    (line,) = feature["properties"]["Geometry_SurfaceBoundary"][0]["Lines"]
+    (line,) = feature["properties"]["Geometry.SurfaceBoundary"][0]["Lines"]
     assert line["Geometry"]["coordinates"] == [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 10.0]]
 
 
@@ -74,9 +75,19 @@ def test_validate_jsonfg_checks_the_line_attribute_values(tmp_path, capsys):
     collection = _convert(tmp_path, (FIXTURE / "data.xtf").read_text())
     path = tmp_path / "fg.json"
     for value, errors in (("fuzzy", 0), ("bogus", 1)):
-        collection["features"][0]["properties"]["Geometry_SurfaceBoundary"][0]["Lines"][1]["LineAttrs"]["LArt"] = value
+        collection["features"][0]["properties"]["Geometry.SurfaceBoundary"][0]["Lines"][1]["LineAttrs"]["LArt"] = value
         path.write_text(json.dumps(collection))
         capsys.readouterr()
         main(["validate-jsonfg", str(path), "--model", str(FIXTURE / "L.ili")])
         out = capsys.readouterr().out
         assert f"{errors} error(s), 0 warning(s)" in out
+
+
+def test_line_attributes_are_an_error_in_a_model_that_declares_2_4(tmp_path):
+    source = (Path(__file__).parent / "fixtures" / "line_attributes" / "L.ili").read_text()
+    path = tmp_path / "L.ili"
+    path.write_text(source)
+    assert parse_file(path)[1] == []
+    path.write_text(source.replace("INTERLIS 2.3;", "INTERLIS 2.4;"))
+    errors = parse_file(path)[1]
+    assert len(errors) == 1 and "ILI-LINE-ATTRIBUTES-24" in errors[0] and errors[0].startswith("line 10:")

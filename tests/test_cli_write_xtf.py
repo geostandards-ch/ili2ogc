@@ -5,7 +5,7 @@ from pathlib import Path
 from interlis.cli import main
 from interlis.cli_style import ExitCode
 
-_VIEW_TOPIC_MODEL = """INTERLIS 2.4;
+_VIEW_TOPIC_MODEL = """INTERLIS 2.3;
 MODEL Foo AT "http://x" VERSION "1" =
   TOPIC Base =
     CLASS A =
@@ -26,7 +26,7 @@ END Foo.
 
 _PLAIN_TOPIC_MODEL = _VIEW_TOPIC_MODEL.replace("VIEW TOPIC Views", "TOPIC Views")
 
-_TWO_VIEW_MODEL = """INTERLIS 2.4;
+_TWO_VIEW_MODEL = """INTERLIS 2.3;
 MODEL Foo AT "http://x" VERSION "1" =
   TOPIC Base =
     CLASS A =

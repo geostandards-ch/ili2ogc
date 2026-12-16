@@ -50,7 +50,7 @@ class _GeometryAttr:
 
 
 def _holds_line_attributes(name: str, members: dict[str, ResolvedAttribute]) -> bool:
-    """`name` is the `<Surface>_SurfaceBoundary` property of a member surface with INTERLIS 2.3 LINE ATTRIBUTES."""
+    """`name` is the `<Surface>.SurfaceBoundary` property of a member surface with INTERLIS 2.3 LINE ATTRIBUTES."""
     surface = (
         members.get(name.removesuffix(SURFACE_BOUNDARY_SUFFIX)) if name.endswith(SURFACE_BOUNDARY_SUFFIX) else None
     )

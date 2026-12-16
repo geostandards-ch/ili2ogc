@@ -39,7 +39,7 @@ from interlis.xtf.schema import (
 
 _MAX_INLINE_DEPTH = 8
 # Suffix of the property holding an INTERLIS 2.3 surface's line attributes, next to the surface itself.
-SURFACE_BOUNDARY_SUFFIX = "_SurfaceBoundary"
+SURFACE_BOUNDARY_SUFFIX = ".SurfaceBoundary"
 JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
 

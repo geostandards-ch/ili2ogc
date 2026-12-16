@@ -124,6 +124,27 @@ REGISTRY: dict[str, tuple[str, str]] = {
         "B",
         "a geometry is left out: its coordinate domain and its ancestors carry no !!@CRS (a CRS is never guessed)",
     ),
+    # -- convert-ili ------------------------------------------------------
+    "ILI-CONVERT-RESERVED-NAME": (
+        "B",
+        "a 2.3 name is a reserved word of 2.4: the 2.4 file would be invalid, the name is not renamed",
+    ),
+    "ILI-CONVERT-LINE-ATTRIBUTES": (
+        "B",
+        "LINE ATTRIBUTES has no 2.4 form: kept as a comment, its lines listed in a generated SurfaceEdge structure",
+    ),
+    "ILI-CONVERT-GENERIC": (
+        "B",
+        "a generic coordinate domain (GENERIC, CONTEXT, DEFERRED GENERICS) has no 2.3 form: the basket picks it",
+    ),
+    "ILI-CONVERT-MULTI-GEOMETRY": (
+        "B",
+        "a 2.4 MULTI* attribute type has no 2.3 form: it becomes a generated structure of parts, after CHBase's",
+    ),
+    "ILI-CONVERT-ANYOID-CONCRETE": ("B", "OID AS ANYOID on a concrete topic or class is invalid in 2.4: kept"),
+    "ILI-CONVERT-24-ONLY": ("B", "a 2.4 reserved word is used: the model cannot be written in 2.3"),
+    "ILI-CONVERT-CRS-CONFLICT": ("B", "REFSYS and !!@CRS name different systems: 2.3 keeps only the comment"),
+    "ILI-CONVERT-CRS-NOT-PLACED": ("C", "a !!@CRS comment is not above a COORD domain with two axes: no REFSYS added"),
     "CRS-ANNOTATION-INVALID": ("C", "a domain's !!@CRS value is not EPSG:<digits> - no CRS is assumed"),
     "CRS-REFSYS-ANNOTATION-CONFLICT": (
         "B",
@@ -176,6 +197,10 @@ REGISTRY: dict[str, tuple[str, str]] = {
     "XTF-HEADER-MODEL-VERSION": (
         "C",
         "the model VERSION an XTF 2.3 header names is not in --repo; another version of the model is used",
+    ),
+    "ILI-LINE-ATTRIBUTES-24": (
+        "B",
+        "a model declaring INTERLIS 2.4 uses LINE ATTRIBUTES, which 2.4 abolished (ili2c: unexpected token LINE)",
     ),
     "BUILD-TRANSLATION-BASE-MISSING": (
         "C",

@@ -38,7 +38,7 @@ class SyntaxErrorCollector(ErrorListener):
 
 
 # Keywords INTERLIS 2.4 added: plain names in a 2.3 model (ili2c's 2.3 lexer does not reserve them).
-_KEYWORDS_SINCE_24 = frozenset(
+KEYWORDS_SINCE_24 = frozenset(
     getattr(InterlisLexer, name)
     for name in (
         "CHARSET",
@@ -84,7 +84,7 @@ class _TokenSource:
         self._lexer = lexer
         self._pending: list = []
         self._previous: int | None = None
-        self._as_names = _KEYWORDS_SINCE_24 if version == "2.3" else frozenset()
+        self._as_names = KEYWORDS_SINCE_24 if version == "2.3" else frozenset()
 
     def __getattr__(self, name: str):
         return getattr(self._lexer, name)
@@ -107,9 +107,20 @@ class _TokenSource:
         return token
 
 
+def _line_attribute_clauses(tokens: CommonTokenStream) -> list[str]:
+    """One error per `LINE ATTRIBUTES` clause: the manual of 2.4 abolished line attributes, ili2c refuses them."""
+    code = [t for t in tokens.tokens if t.channel == 0]
+    return [
+        f"line {a.line}:{a.column} [ILI-LINE-ATTRIBUTES-24] LINE ATTRIBUTES do not exist in INTERLIS 2.4"
+        for a, b in zip(code, code[1:])
+        if a.type == InterlisLexer.LINE and b.type == InterlisLexer.ATTRIBUTES
+    ]
+
+
 def _parse_stream(stream):
     lexer = InterlisLexer(stream)
-    tokens = CommonTokenStream(_TokenSource(lexer, ili_version(str(stream))))
+    version = ili_version(str(stream))
+    tokens = CommonTokenStream(_TokenSource(lexer, version))
     parser = InterlisParser(tokens)
 
     collector = SyntaxErrorCollector()
@@ -117,7 +128,10 @@ def _parse_stream(stream):
     parser.addErrorListener(collector)
 
     tree = parser.interlis2def()
-    return tree, collector.errors
+    # The grammar is one superset of 2.3 and 2.4 so that 2.3 line attributes are read and validated; a file that
+    # declares 2.4 may not use them.
+    errors = [*collector.errors, *(_line_attribute_clauses(tokens) if version == "2.4" else [])]
+    return tree, errors
 
 
 def parse_file(path: Path):
