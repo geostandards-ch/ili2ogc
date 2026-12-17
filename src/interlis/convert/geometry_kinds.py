@@ -1,7 +1,7 @@
 """Which INTERLIS attributes `convert-jsonfg` writes as a feature geometry, and their OGC API Schemas `format`."""
 
 from interlis.metamodel.instance import MetaInstance
-from interlis.xtf.schema import attributes_of, line_allows_arcs
+from interlis.xtf.schema import ResolvedAttribute, attributes_of, line_allows_arcs, resolve_attribute
 
 GEOMETRY_KINDS = {"CoordType", "LineType"}
 
@@ -82,11 +82,10 @@ def is_composite_surface3d(type_instance: MetaInstance | None) -> bool:
     )
 
 
-def is_chbase_multisurface(type_instance: MetaInstance | None) -> bool:
-    """Whether `type_instance` is `GeometryCHLV95_V1`/`GeometryCHLV03_V1`'s `MultiSurface`.
+def is_multisurface(type_instance: MetaInstance | None) -> bool:
+    """Whether `type_instance` is a `MultiSurface`: a STRUCTURE wrapping a `Surfaces` collection of surfaces.
 
-    A STRUCTURE wrapping `Surfaces: BAG {1..*} OF SurfaceStructure`, each holding one `Surface` line type:
-    the CHBase convention for a multi-part surface.
+    This is the CHBase convention for a multi-part surface, also followed by 3D city models.
     """
     return (
         isinstance(type_instance, MetaInstance)
@@ -94,6 +93,24 @@ def is_chbase_multisurface(type_instance: MetaInstance | None) -> bool:
         and getattr(type_instance, "Name", None) == "MultiSurface"
         and "Surfaces" in attributes_of(type_instance)
     )
+
+
+def multisurface_member(type_instance: MetaInstance) -> tuple[str, ResolvedAttribute] | None:
+    """The line attribute of a `MultiSurface` element and its name, or `None`.
+
+    CHBase names it `Surface`; an extension of `Geometry3D_V2.PlanarSurface3D` inherits it as `Geometry`.
+    """
+    surfaces = attributes_of(type_instance).get("Surfaces")
+    collection = resolve_attribute(surfaces).type_instance if surfaces is not None else None
+    element = getattr(collection, "BaseType", None)
+    if not isinstance(element, MetaInstance):
+        return None
+    for name in ("Surface", "Geometry"):
+        attr = attributes_of(element).get(name)
+        resolved = resolve_attribute(attr) if attr is not None else None
+        if resolved is not None and resolved.type_kind == "LineType":
+            return name, resolved
+    return None
 
 
 def is_pointcloud3d(type_instance: MetaInstance | None) -> bool:
@@ -148,7 +165,10 @@ def geometry_types(kind: str | None, instance: MetaInstance | None, *, feature_l
         return frozenset({"MultiPoint"})
     if is_solid3d(instance):
         return frozenset({"Polyhedron"})
-    if is_chbase_multisurface(instance):
+    if is_multisurface(instance):
+        member = multisurface_member(instance)
+        if member is not None and not line_allows_arcs(member[1].type_instance):
+            return frozenset({"MultiPolygon"})
         return frozenset({"MultiPolygon", "MultiSurface"})
     return frozenset()
 

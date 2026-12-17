@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from conftest import build_from_text
 
+from interlis.convert.geometry_kinds import geometry_format
 from interlis.convert.jsonfg import (
     CONF_CIRCULAR_ARCS,
     CONF_CORE,
@@ -22,7 +23,7 @@ from interlis.convert.jsonfg import (
 )
 from interlis.runtime.parse import meta_attribute_comments
 from interlis.xtf.parse import RawNode, XtfBasket, XtfObject, XtfTransfer
-from interlis.xtf.schema import ResolvedAttribute
+from interlis.xtf.schema import ResolvedAttribute, attributes_of, resolve_attribute
 
 _MODEL = """INTERLIS 2.4;
 MODEL Foo AT "http://x" VERSION "1" =
@@ -1671,7 +1672,7 @@ def test_composite_surface3d_without_resolvable_crs_stays_a_nested_structure_pro
 # --- GeometryCHLV95_V1/GeometryCHLV03_V1 MultiSurface -> MultiPolygon
 # (real corpus evidence: RichtplanungErneuerbareEnergien_V1.Objekte.Flaeche.
 # Geometrie) - matched by Name ("MultiSurface") + shape
-# (_is_chbase_multisurface), same approach as _is_composite_surface3d. A
+# (is_multisurface), same approach as _is_composite_surface3d. A
 # STRUCTURE-wrapped BAG OF SurfaceStructure, not a native LineType
 # Multi=True attribute (_line_geometry already handles that case).
 
@@ -1832,3 +1833,57 @@ def test_pointcloud3d_without_resolvable_crs_stays_a_nested_structure_property()
     assert "place" not in feature
     assert "coordRefSys" not in feature
     assert feature["properties"]["Cloud"]["Points"][0]["type"] == "Point"
+
+
+_SURFACES3D_MODEL = """INTERLIS 2.4;
+MODEL Foo AT "http://x" VERSION "1" =
+  DOMAIN
+    !!@CRS=EPSG:2056
+    Coord3D = COORD 2000000.000 .. 3000000.000, 1000000.000 .. 1400000.000, -1000.000 .. 9000.000;
+    PlanarRing = SURFACE WITH (STRAIGHTS) VERTEX Coord3D WITHOUT OVERLAPS > 0.001;
+  TOPIC T =
+    STRUCTURE PlanarSurface3D =
+      Geometry : MANDATORY PlanarRing;
+    END PlanarSurface3D;
+    STRUCTURE Polygon EXTENDS PlanarSurface3D =
+    END Polygon;
+    STRUCTURE MultiSurface =
+      Surfaces : BAG {1..*} OF Polygon;
+    END MultiSurface;
+    CLASS ASpace =
+      Shell : MultiSurface;
+    END ASpace;
+  END T;
+END Foo.
+"""
+
+
+def test_multisurface_of_planar_3d_surfaces_becomes_place_multipolygon():
+    builder = _build(_SURFACES3D_MODEL, capture_meta=True)
+    cls = _resolved_class(builder, "ASpace")
+    ring = _wrap(
+        "Geometry",
+        _wrap(
+            "SURFACE",
+            _wrap(
+                "BOUNDARY",
+                _wrap(
+                    "POLYLINE",
+                    _coord3("2600000.0", "1200000.0", "500.0"),
+                    _coord3("2600010.0", "1200000.0", "500.0"),
+                    _coord3("2600005.0", "1200008.0", "505.0"),
+                    _coord3("2600000.0", "1200000.0", "500.0"),
+                ),
+            ),
+        ),
+    )
+    shell = _wrap("Shell", _wrap("MultiSurface", _wrap("Surfaces", _wrap("Polygon", ring))))
+    feature = object_to_feature(
+        XtfObject(tid="a-1", qualified_class="Foo.T.ASpace", attributes={"Shell": [shell]}), cls
+    )
+    assert feature["place"]["type"] == "MultiPolygon"
+    assert feature["place"]["coordinates"][0][0][2] == [2600005.0, 1200008.0, 505.0]
+    assert feature["coordRefSys"] == "http://www.opengis.net/def/crs/EPSG/0/2056"
+    assert "Shell" not in feature["properties"]
+    shell_type = resolve_attribute(attributes_of(cls)["Shell"]).type_instance
+    assert geometry_format("Structure", shell_type, feature_level=True) == "geometry-multipolygon"

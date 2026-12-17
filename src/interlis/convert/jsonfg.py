@@ -21,11 +21,12 @@ from interlis.convert.constraint_eval import (
 from interlis.convert.geometry_kinds import (
     GEOMETRY_KINDS,
     designated_primary_geometry,
-    is_chbase_multisurface,
     is_composite_surface3d,
     is_curve3d,
+    is_multisurface,
     is_pointcloud3d,
     is_solid3d,
+    multisurface_member,
     primary_geometry_problems,
 )
 from interlis.convert.jsonschema import (
@@ -770,29 +771,21 @@ _composite_surface3d_place_and_crs = _place_and_crs_via(
 )
 
 
-def _chbase_multisurface_surface_type(type_instance: MetaInstance) -> ResolvedAttribute | None:
-    """Resolve `MultiSurface.Surfaces`'s element type (`SurfaceStructure`) down to its own `Surface` LineType."""
-    element_class = _resolve_base_type(type_instance, "Surfaces")
-    if element_class is None:
-        return None
-    resolved = _resolve_named_attr(element_class, "Surface")
-    return resolved if resolved is not None and resolved.type_kind == "LineType" else None
+def _multisurface_coord_type(type_instance: MetaInstance) -> MetaInstance | None:
+    """`MultiSurface` counterpart of `_composite_surface3d_coord_type`."""
+    member = multisurface_member(type_instance)
+    return None if member is None else line_coord_type(member[1].type_instance)
 
 
-def _chbase_multisurface_coord_type(type_instance: MetaInstance) -> MetaInstance | None:
-    """`GeometryCHLV95_V1`/`GeometryCHLV03_V1` `MultiSurface` counterpart of `_composite_surface3d_coord_type`."""
-    surface = _chbase_multisurface_surface_type(type_instance)
-    return None if surface is None else line_coord_type(surface.type_instance)
-
-
-def _chbase_multisurface_multipolygon(value: dict[str, Any]) -> dict[str, Any] | None:
+def _multisurface_multipolygon(type_instance: MetaInstance, value: dict[str, Any]) -> dict[str, Any] | None:
     """A decoded `MultiSurface` value -> `MultiPolygon`, or `MultiSurface` when any member is a `CurvePolygon`."""
+    member = multisurface_member(type_instance)
     surfaces = value.get("Surfaces")
-    if not isinstance(surfaces, list) or not surfaces:
+    if member is None or not isinstance(surfaces, list) or not surfaces:
         return None
     geometries: list[dict[str, Any]] = []
     for item in surfaces:
-        surface = item.get("Surface") if isinstance(item, dict) else None
+        surface = item.get(member[0]) if isinstance(item, dict) else None
         if not isinstance(surface, dict):
             return None
         geometries.append(surface)
@@ -801,9 +794,7 @@ def _chbase_multisurface_multipolygon(value: dict[str, Any]) -> dict[str, Any] |
     return {"type": "MultiPolygon", "coordinates": [g["coordinates"] for g in geometries]}
 
 
-_chbase_multisurface_place_and_crs = _place_and_crs_via(
-    _chbase_multisurface_coord_type, lambda _type_instance, value: _chbase_multisurface_multipolygon(value)
-)
+_multisurface_place_and_crs = _place_and_crs_via(_multisurface_coord_type, _multisurface_multipolygon)
 
 
 def _pointcloud3d_coord_type(type_instance: MetaInstance) -> MetaInstance | None:
@@ -843,7 +834,7 @@ def geometry_coord_type(resolved: ResolvedAttribute) -> MetaInstance | None:
         (is_curve3d, _curve3d_coord_type),
         (is_composite_surface3d, _composite_surface3d_coord_type),
         (is_pointcloud3d, _pointcloud3d_coord_type),
-        (is_chbase_multisurface, _chbase_multisurface_coord_type),
+        (is_multisurface, _multisurface_coord_type),
     ):
         if matches(resolved.type_instance):
             return coord_type_of(resolved.type_instance)
@@ -946,7 +937,7 @@ def _object_to_feature(
     curve3d_names = {name for name, r in resolved_attrs.items() if is_curve3d(r.type_instance)}
     composite_surface3d_names = {name for name, r in resolved_attrs.items() if is_composite_surface3d(r.type_instance)}
     pointcloud3d_names = {name for name, r in resolved_attrs.items() if is_pointcloud3d(r.type_instance)}
-    chbase_multisurface_names = {name for name, r in resolved_attrs.items() if is_chbase_multisurface(r.type_instance)}
+    multisurface_names = {name for name, r in resolved_attrs.items() if is_multisurface(r.type_instance)}
     # One pass in declaration order so a mixed class gets its GeometryCollection in that order.
     resolved_geometries: list[tuple[str, dict[str, Any], str]] = []
     for name, resolved in resolved_attrs.items():
@@ -963,8 +954,8 @@ def _object_to_feature(
             result = _composite_surface3d_place_and_crs(resolved, properties.get(name), symbol_table, repository)
         elif name in pointcloud3d_names:
             result = _pointcloud3d_place_and_crs(resolved, properties.get(name), symbol_table, repository)
-        elif name in chbase_multisurface_names:
-            result = _chbase_multisurface_place_and_crs(resolved, properties.get(name), symbol_table, repository)
+        elif name in multisurface_names:
+            result = _multisurface_place_and_crs(resolved, properties.get(name), symbol_table, repository)
         else:
             continue
         if result is not None:
@@ -978,7 +969,7 @@ def _object_to_feature(
         | curve3d_names
         | composite_surface3d_names
         | pointcloud3d_names
-        | chbase_multisurface_names
+        | multisurface_names
     )
     seen = _CRS_SEEN.get()
     for name, detail in primary_geometry_problems(marked_attrs, all_geometry_names):
