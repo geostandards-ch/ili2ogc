@@ -59,6 +59,7 @@ from interlis.xtf.parse import RawNode, XtfObject, XtfTransfer
 from interlis.xtf.schema import (
     ResolvedAttribute,
     attributes_of,
+    bag_occurrences,
     concrete_structure,
     home_symbol_table,
     is_class_compatible,
@@ -272,8 +273,8 @@ def _structure_value(
 def _multi_value(resolved: ResolvedAttribute, raw_nodes: list[RawNode], *, symbol_table: SymbolTable | None) -> Any:
     """`BAG`/`LIST {m..n} OF X` -> a JSON array of converted occurrences.
 
-    The wire carries ONE element named after the attribute with each occurrence as a direct child; each occurrence
-    is re-dispatched through `_attribute_value` via a synthetic attribute for `MultiValue.BaseType`.
+    Each occurrence (see `bag_occurrences`) is re-dispatched through `_attribute_value` via a synthetic
+    attribute for `MultiValue.BaseType`.
     """
     base_type = getattr(resolved.type_instance, "BaseType", None)
     if not isinstance(base_type, MetaInstance):
@@ -281,14 +282,11 @@ def _multi_value(resolved: ResolvedAttribute, raw_nodes: list[RawNode], *, symbo
         return [_raw_value(occurrence, unwrap=False) for node in raw_nodes for occurrence in node.children]
     base_kind = base_type._qualified_class.rsplit(".", 1)[-1]
     values: list[Any] = []
-    for node in raw_nodes:
-        for occurrence in node.children:
-            occ_resolved = ResolvedAttribute(
-                attr=resolved.attr, type_instance=base_type, type_kind=base_kind, mandatory=False
-            )
-            values.append(
-                _attribute_value(occ_resolved, [occurrence], symbol_table=symbol_table, already_unwrapped=True)
-            )
+    for occurrence in bag_occurrences(base_type, raw_nodes):
+        occ_resolved = ResolvedAttribute(
+            attr=resolved.attr, type_instance=base_type, type_kind=base_kind, mandatory=False
+        )
+        values.append(_attribute_value(occ_resolved, [occurrence], symbol_table=symbol_table, already_unwrapped=True))
     return values
 
 
@@ -326,29 +324,26 @@ def _child_row_features(obj: XtfObject, cls: MetaInstance, *, symbol_table: Symb
         ordered = bool(getattr(resolved.type_instance, "Ordered", False))
         table_name = _sql_identifier(f"{parent_table}_{name}")
         index = 0
-        for node in raw_nodes:
-            for occurrence in node.children:
-                properties: dict[str, Any] = {fk_property: obj.tid}
-                if ordered:
-                    properties["seq"] = index
-                occ_resolved = ResolvedAttribute(
-                    attr=attr, type_instance=base_type, type_kind=base_kind, mandatory=False
-                )
-                value = _attribute_value(occ_resolved, [occurrence], symbol_table=symbol_table, already_unwrapped=True)
-                if base_kind == "Class" and getattr(base_type, "Kind", None) == "Structure" and isinstance(value, dict):
-                    properties.update(value)
-                else:
-                    properties["value"] = value
-                features.append(
-                    {
-                        "type": "Feature",
-                        "id": f"{obj.tid}_{name}_{index}",
-                        "featureType": table_name,
-                        "geometry": None,
-                        "properties": properties,
-                    }
-                )
-                index += 1
+        for occurrence in bag_occurrences(base_type, raw_nodes):
+            properties: dict[str, Any] = {fk_property: obj.tid}
+            if ordered:
+                properties["seq"] = index
+            occ_resolved = ResolvedAttribute(attr=attr, type_instance=base_type, type_kind=base_kind, mandatory=False)
+            value = _attribute_value(occ_resolved, [occurrence], symbol_table=symbol_table, already_unwrapped=True)
+            if base_kind == "Class" and getattr(base_type, "Kind", None) == "Structure" and isinstance(value, dict):
+                properties.update(value)
+            else:
+                properties["value"] = value
+            features.append(
+                {
+                    "type": "Feature",
+                    "id": f"{obj.tid}_{name}_{index}",
+                    "featureType": table_name,
+                    "geometry": None,
+                    "properties": properties,
+                }
+            )
+            index += 1
     return features
 
 

@@ -11,6 +11,7 @@ from typing import Any, cast
 from interlis.builder.forward_refs import SymbolTable
 from interlis.builder.repository import ModelRepository
 from interlis.metamodel.instance import MetaInstance
+from interlis.xtf.parse import RawNode
 
 
 def resolve_class(
@@ -189,6 +190,27 @@ def multi_geometry_element(structure: MetaInstance | None) -> "ResolvedAttribute
         return None
     geometry = resolve_attribute(parts[0])
     return geometry if geometry.type_kind in ("CoordType", "LineType") else None
+
+
+# Geometry elements of XTF 2.3 and 2.4, lower-cased: under an attribute element, one of them is its value.
+_GEOMETRY_ELEMENTS = frozenset({"coord", "multicoord", "polyline", "multipolyline", "surface", "multisurface"})
+
+
+def bag_occurrences(base_type: MetaInstance, raw_nodes: list[RawNode]) -> list[RawNode]:
+    """One node per element of a `BAG`/`LIST OF base_type` attribute.
+
+    Structures are the children of the attribute element. A value repeats the attribute element itself (RM24
+    4.3.11.1); wrapper children around each value are accepted too.
+    """
+    if base_type._qualified_class.rsplit(".", 1)[-1] == "Class":
+        return [child for node in raw_nodes for child in node.children]
+    found: list[RawNode] = []
+    for node in raw_nodes:
+        if node.children and not all(c.tag.lower() in _GEOMETRY_ELEMENTS for c in node.children):
+            found.extend(node.children)
+        elif node.children or node.text is not None:
+            found.append(node)
+    return found
 
 
 def association_roles(association: MetaInstance) -> list[MetaInstance]:

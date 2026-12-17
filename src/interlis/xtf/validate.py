@@ -16,6 +16,7 @@ from interlis.xtf.crs import assigned_domains, context_concrete_domain
 from interlis.xtf.parse import RawNode, XtfBasket, XtfObject, XtfTransfer, iter_objects
 from interlis.xtf.schema import (
     ResolvedAttribute,
+    bag_occurrences,
     concrete_structure,
     coord_axes,
     enum_values,
@@ -642,8 +643,7 @@ def _validate_resolved_attr(
     kind = resolved.type_kind
 
     if kind == "MultiValue":
-        # A `(BAG|LIST) OF` structure is one element named after the attribute, holding each occurrence as a
-        # child; each child is re-dispatched as a simple value of the wrapped type.
+        # Each occurrence of a `(BAG|LIST) OF` is re-dispatched as a simple value of the wrapped type.
         base_type = getattr(resolved.type_instance, "BaseType", None)
         if not isinstance(base_type, MetaInstance):
             issues.append(
@@ -658,29 +658,28 @@ def _validate_resolved_attr(
             )
             return issues
         base_kind = base_type._qualified_class.rsplit(".", 1)[-1]
-        for node in raw_nodes:
-            for i, occurrence in enumerate(node.children):
-                occ_path = f"{path}[{i}]"
-                occ_resolved = ResolvedAttribute(
-                    attr=resolved.attr, type_instance=base_type, type_kind=base_kind, mandatory=False
+        for i, occurrence in enumerate(bag_occurrences(base_type, raw_nodes)):
+            occ_path = f"{path}[{i}]"
+            occ_resolved = ResolvedAttribute(
+                attr=resolved.attr, type_instance=base_type, type_kind=base_kind, mandatory=False
+            )
+            issues.extend(
+                _validate_resolved_attr(
+                    occ_resolved,
+                    [occurrence],
+                    path=occ_path,
+                    ctx=f"{qualified_class}[{tid}].{occ_path}",
+                    basket_bid=basket_bid,
+                    tid=tid,
+                    qualified_class=qualified_class,
+                    home_table=home_table,
+                    symbol_table=symbol_table,
+                    repository=repository,
+                    tid_index=tid_index,
+                    schema_cache=schema_cache,
+                    already_unwrapped=True,
                 )
-                issues.extend(
-                    _validate_resolved_attr(
-                        occ_resolved,
-                        [occurrence],
-                        path=occ_path,
-                        ctx=f"{qualified_class}[{tid}].{occ_path}",
-                        basket_bid=basket_bid,
-                        tid=tid,
-                        qualified_class=qualified_class,
-                        home_table=home_table,
-                        symbol_table=symbol_table,
-                        repository=repository,
-                        tid_index=tid_index,
-                        schema_cache=schema_cache,
-                        already_unwrapped=True,
-                    )
-                )
+            )
         return issues
 
     if kind in _REFERENCE_TYPE_KINDS:
