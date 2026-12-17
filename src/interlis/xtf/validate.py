@@ -4,13 +4,15 @@ Covers structure, MANDATORY, base types, references, geometry and nested content
 inherited from an unloaded imported model; a custom LINE FORM segment is only flagged as `info`.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from interlis.builder.forward_refs import SymbolTable
 from interlis.builder.repository import ModelRepository
 from interlis.metamodel.instance import MetaInstance
+from interlis.xtf.crs import assigned_domains, context_concrete_domain
 from interlis.xtf.parse import RawNode, XtfBasket, XtfObject, XtfTransfer, iter_objects
 from interlis.xtf.schema import (
     ResolvedAttribute,
@@ -19,6 +21,7 @@ from interlis.xtf.schema import (
     enum_values,
     home_symbol_table,
     is_class_compatible,
+    line_attribute_structure,
     line_coord_type,
     reference_external_status,
     reference_target_classes,
@@ -138,6 +141,20 @@ def geom_tag(node: RawNode) -> str:
     return node.tag.upper()
 
 
+def polyline_segments(polyline: RawNode) -> list[RawNode]:
+    """The segments of a POLYLINE, without the leading XTF 2.3 `LINEATTR` (RM23 3.3.11.12, its line attributes)."""
+    children = polyline.children
+    return children[1:] if children and geom_tag(children[0]) == "LINEATTR" else children
+
+
+def line_attributes(polyline: RawNode) -> RawNode | None:
+    """The structure value of a POLYLINE's XTF 2.3 `LINEATTR`, or `None`."""
+    first = polyline.children[0] if polyline.children else None
+    if first is None or geom_tag(first) != "LINEATTR":
+        return None
+    return first.children[0] if first.children else None
+
+
 def find_child(node: RawNode, tag: str) -> RawNode | None:
     """Case-insensitive lookup by a fixed geometry keyword - `tag` is UPPERCASE (see `geom_tag`)."""
     return next((c for c in node.children if c.tag.upper() == tag), None)
@@ -225,10 +242,11 @@ def _validate_arc_node(node: RawNode, axes: list[MetaInstance], ctx: str) -> lis
 def _validate_polyline_node(node: RawNode, axes: list[MetaInstance], ctx: str) -> list[str]:
     if geom_tag(node) != "POLYLINE":
         return [f"{ctx}: expected POLYLINE geometry, found tag {node.tag!r}"]
-    if not node.children:
+    segments = polyline_segments(node)
+    if not segments:
         return [f"{ctx}: empty POLYLINE (no segment)"]
     problems: list[str] = []
-    for i, seg in enumerate(node.children):
+    for i, seg in enumerate(segments):
         seg_ctx = f"{ctx}[{i}]"
         seg_tag = geom_tag(seg)
         if seg_tag == "COORD":
@@ -273,11 +291,16 @@ def _validate_surface_node(node: RawNode, axes: list[MetaInstance], ctx: str) ->
     return problems
 
 
-def _validate_coord_attribute(resolved: ResolvedAttribute, node: RawNode, ctx: str) -> list[str]:
-    """Validate an attribute of CoordType: its first child must be COORD (MULTICOORD if `CoordType.Multi`)."""
+def _validate_coord_attribute(
+    resolved: ResolvedAttribute, node: RawNode, ctx: str, concrete: Callable[[Any], Any] = lambda d: d
+) -> list[str]:
+    """Validate an attribute of CoordType: its first child must be COORD (MULTICOORD if `CoordType.Multi`).
+
+    `concrete` maps a generic domain to the concrete one whose axes apply (basket `ili:domains`, `CONTEXT`).
+    """
     coord_type = resolved.type_instance
     multi = bool(getattr(coord_type, "Multi", False))
-    axes = coord_axes(coord_type)
+    axes = coord_axes(concrete(coord_type))
     expected_tag = "MULTICOORD" if multi else "COORD"
     child = node.children[0] if node.children else None
     if child is None or geom_tag(child) != expected_tag:
@@ -309,11 +332,18 @@ _LINE_KIND_MULTI_TAGS = {
 }
 
 
+def _polylines(node: RawNode) -> list[RawNode]:
+    """Every POLYLINE below a line value (the value itself, a surface's boundaries, a MULTI* value's parts)."""
+    if geom_tag(node) == "POLYLINE":
+        return [node]
+    return [p for child in node.children for p in _polylines(child)]
+
+
 def _custom_line_form_tags(node: RawNode) -> set[str]:
     """Recursively collect tags of POLYLINE segments that are neither COORD nor ARC, at any depth."""
     tags: set[str] = set()
     if geom_tag(node) == "POLYLINE":
-        tags.update(seg.tag for seg in node.children if geom_tag(seg) not in ("COORD", "ARC"))
+        tags.update(seg.tag for seg in polyline_segments(node) if geom_tag(seg) not in ("COORD", "ARC"))
     for child in node.children:
         tags |= _custom_line_form_tags(child)
     return tags
@@ -329,7 +359,9 @@ def _line_form_infos(node: RawNode, ctx: str) -> list[str]:
     ]
 
 
-def _validate_line_attribute(resolved: ResolvedAttribute, node: RawNode, ctx: str) -> tuple[list[str], list[str]]:
+def _validate_line_attribute(
+    resolved: ResolvedAttribute, node: RawNode, ctx: str, concrete: Callable[[Any], Any] = lambda d: d
+) -> tuple[list[str], list[str]]:
     """Validate an attribute of LineType (POLYLINE/SURFACE/AREA/MULTI*).
 
     `axes` comes from `schema.line_coord_type`; without a VERTEX clause only a numeric check is made.
@@ -338,7 +370,7 @@ def _validate_line_attribute(resolved: ResolvedAttribute, node: RawNode, ctx: st
     line_type = resolved.type_instance
     kind = getattr(line_type, "Kind", None)
     multi = bool(getattr(line_type, "Multi", False))
-    axes = coord_axes(line_coord_type(line_type))
+    axes = coord_axes(concrete(line_coord_type(line_type)))
     single_tags = _LINE_KIND_TAGS.get(kind)
     if single_tags is None:
         return [], []  # Unresolved/unexpected Kind - nothing reliable to check
@@ -499,19 +531,20 @@ def _validate_object(
 
     # The table that actually declares `cls` can differ from the root table (class resolved via ModelRepository).
     cls_table = home_symbol_table(obj.qualified_class, symbol_table=symbol_table, repository=repository)
-    return _validate_attrs(
-        cls,
-        obj.attributes,
-        path_prefix="",
-        basket_bid=basket.bid,
-        tid=obj.tid,
-        qualified_class=obj.qualified_class,
-        home_table=cls_table,
-        symbol_table=symbol_table,
-        repository=repository,
-        tid_index=tid_index,
-        schema_cache=schema_cache,
-    )
+    with assigned_domains(basket.domains or obj.domains):
+        return _validate_attrs(
+            cls,
+            obj.attributes,
+            path_prefix="",
+            basket_bid=basket.bid,
+            tid=obj.tid,
+            qualified_class=obj.qualified_class,
+            home_table=cls_table,
+            symbol_table=symbol_table,
+            repository=repository,
+            tid_index=tid_index,
+            schema_cache=schema_cache,
+        )
 
 
 def _validate_attrs(
@@ -733,10 +766,13 @@ def _validate_resolved_attr(
                     )
         return issues
 
+    def concrete(domain: Any) -> Any:
+        return context_concrete_domain(domain, symbol_table, repository) or domain
+
     if kind == "CoordType":
         # `error`: once the Type resolves to CoordType, Multi/Axis are always known, as for MANDATORY/NUMERIC/ENUM.
         for node in raw_nodes:
-            for problem in _validate_coord_attribute(resolved, node, ctx):
+            for problem in _validate_coord_attribute(resolved, node, ctx, concrete):
                 issues.append(ValidationIssue("error", basket_bid, tid, qualified_class, path, problem))
         return issues
 
@@ -744,11 +780,39 @@ def _validate_resolved_attr(
         # `error` for the same reason as CoordType; an unresolved VERTEX only degrades to a parseability-only check.
         # A custom LINE FORM segment is reported separately as `info`.
         for node in raw_nodes:
-            errors, infos = _validate_line_attribute(resolved, node, ctx)
+            errors, infos = _validate_line_attribute(resolved, node, ctx, concrete)
             for problem in errors:
                 issues.append(ValidationIssue("error", basket_bid, tid, qualified_class, path, problem))
             for note in infos:
                 issues.append(ValidationIssue("info", basket_bid, tid, qualified_class, path, note))
+            structure = line_attribute_structure(resolved.type_instance)
+            tables = (home_table, symbol_table, *(repository.loaded_models().values() if repository else ()))
+            for i, polyline in enumerate(_polylines(node)):
+                value = line_attributes(polyline)
+                if value is None:
+                    if structure is not None and getattr(resolved.type_instance, "Kind", None) in ("Surface", "Area"):
+                        problem = f"{ctx}: POLYLINE {i} without LINEATTR (the SURFACE/AREA declares LINE ATTRIBUTES)"
+                        issues.append(ValidationIssue("error", basket_bid, tid, qualified_class, path, problem))
+                    continue
+                if structure is None:
+                    problem = f"{ctx}: POLYLINE {i} has a LINEATTR, but its line type declares no LINE ATTRIBUTES"
+                    issues.append(ValidationIssue("error", basket_bid, tid, qualified_class, path, problem))
+                    continue
+                issues.extend(
+                    _validate_attrs(
+                        concrete_structure(structure, value.tag, *tables),
+                        group_by_tag(value.children),
+                        path_prefix=f"{path}.LINEATTR[{i}]",
+                        basket_bid=basket_bid,
+                        tid=tid,
+                        qualified_class=qualified_class,
+                        home_table=home_table,
+                        symbol_table=symbol_table,
+                        repository=repository,
+                        tid_index=tid_index,
+                        schema_cache=schema_cache,
+                    )
+                )
         return issues
 
     if kind not in ("TextType", "NumType", "EnumType"):

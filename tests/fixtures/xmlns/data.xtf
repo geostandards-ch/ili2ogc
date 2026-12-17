@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns="http://example.org/xtf/n">
+  <ili:headersection><ili:models><ili:model>N</ili:model></ili:models><ili:sender>t</ili:sender></ili:headersection>
+  <ili:datasection><T ili:bid="b1"><C ili:tid="c1"><Name>abc</Name></C><C ili:tid="c2"></C></T></ili:datasection>
+</ili:transfer>

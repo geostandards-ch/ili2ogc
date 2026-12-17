@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns:Ext="http://www.interlis.ch/xtf/2.4/Ext">
+  <ili:headersection><ili:models><ili:model>Ext</ili:model></ili:models><ili:sender>t</ili:sender></ili:headersection>
+  <ili:datasection>
+    <Ext:Derived ili:bid="b1">
+      <Ext:Item ili:tid="i1"><Ext:Name>x</Ext:Name></Ext:Item>
+    </Ext:Derived>
+  </ili:datasection>
+</ili:transfer>

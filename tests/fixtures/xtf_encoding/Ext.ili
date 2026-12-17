@@ -1,0 +1,10 @@
+INTERLIS 2.4;
+MODEL Ext (en) AT "http://example.org" VERSION "1" =
+  TOPIC Base =
+    CLASS Item =
+      Name: TEXT*20;
+    END Item;
+  END Base;
+  TOPIC Derived EXTENDS Ext.Base =
+  END Derived;
+END Ext.

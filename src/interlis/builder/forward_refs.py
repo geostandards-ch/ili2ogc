@@ -5,6 +5,7 @@ ModelRepository, in the imported model's table; unfindable names become Unresolv
 """
 
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,6 +23,8 @@ class ForwardRef:
     always_external: bool = False
     # MODEL enclosing the reference; disambiguates a short name declared in several models of one file.
     home_model: str | None = None
+    # TOPIC enclosing the reference: its own names shadow those of the other topics of the model.
+    home_topic: str | None = None
     # Text of the enclosing TOPIC's EXTENDS target, if any: its names are visible to unqualified lookups.
     topic_extends_hint: str | None = None
     # Super role of Inheritance (EXTENDS): an unresolved EXTENDS degrades to UnresolvedNamedReference
@@ -78,9 +81,22 @@ class SymbolTable:
         candidates = [name for name, inst in self._qualified.items() if inst is instance]
         return max(candidates, key=len) if candidates else None
 
-    def resolve(self, name: str, kind_hint: str | list[str] | None = None, home_model: str | None = None) -> Any | None:
+    def resolve(
+        self,
+        name: str,
+        kind_hint: str | list[str] | None = None,
+        home_model: str | None = None,
+        home_topic: str | None = None,
+    ) -> Any | None:
         if name in self._qualified:
             return self._qualified[name]
+        if home_model and home_topic and "." not in name:
+            scoped = self._qualified.get(f"{home_model}.{home_topic}.{name}")
+            hints = [kind_hint] if isinstance(kind_hint, str) else kind_hint
+            if scoped is not None and (
+                hints is None or getattr(scoped, "_qualified_class", "").rsplit(".", 1)[-1] in hints
+            ):
+                return scoped
         # A name qualified with an imported model must not use the short-name lookup, or a same-named
         # local symbol would win (e.g. `STRUCTURE ModInfo EXTENDS Other.ModInfo` resolving to itself).
         if "." in name and not self.has_prefix(name):
@@ -136,11 +152,15 @@ class ForwardRefResolver:
         # MODEL currently being built, stamped on each pending ref that
         # doesn't name its own `home_model` (models are built one after another).
         self.current_model: str | None = None
+        # Name of the TOPIC being built, stamped on each pending ref like `current_model`.
+        self.current_topic: Callable[[], str | None] = lambda: None
         self._reported_imports: set[tuple[str | None, str]] = set()
 
     def register_pending(self, ref: ForwardRef, container: Any, field: str) -> None:
         if ref.home_model is None:
             ref.home_model = self.current_model
+        if ref.home_topic is None:
+            ref.home_topic = self.current_topic()
         self._pending.append(_Pending(ref, container, field))
 
     def resolve_all(self, repository=None) -> None:
@@ -168,7 +188,9 @@ class ForwardRefResolver:
                 if found is not None:
                     return found
             return UnresolvedNamedReference(ref.name, reason="external_import")
-        found = self.symbol_table.resolve(ref.name, kind_hint=kind_hint, home_model=ref.home_model)
+        found = self.symbol_table.resolve(
+            ref.name, kind_hint=kind_hint, home_model=ref.home_model, home_topic=ref.home_topic
+        )
         if found is not None:
             if "." in ref.name and ref.name.split(".", 1)[0] in self.symbol_table.imports:
                 self._check_imported(ref)

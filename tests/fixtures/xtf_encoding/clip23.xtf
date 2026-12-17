@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
+  <HEADERSECTION SENDER="test" VERSION="2.3">
+    <MODELS><MODEL NAME="Clip" VERSION="1" URI="http://example.org"/></MODELS>
+  </HEADERSECTION>
+  <DATASECTION>
+    <Clip.Extract BID="b1" CONSISTENCY="INCOMPLETE">
+      <Clip.Extract.Item TID="i1">
+        <Way>
+          <POLYLINE>
+            <CLIPPED>
+              <COORD><C1>2600000.000</C1><C2>1200000.000</C2></COORD>
+              <COORD><C1>2600100.000</C1><C2>1200000.000</C2></COORD>
+            </CLIPPED>
+            <CLIPPED>
+              <COORD><C1>2600300.000</C1><C2>1200000.000</C2></COORD>
+              <COORD><C1>2600400.000</C1><C2>1200050.000</C2></COORD>
+            </CLIPPED>
+          </POLYLINE>
+        </Way>
+        <Zone>
+          <SURFACE>
+            <CLIPPED>
+              <BOUNDARY>
+                <POLYLINE>
+                  <COORD><C1>2600000.000</C1><C2>1200000.000</C2></COORD>
+                  <COORD><C1>2600100.000</C1><C2>1200000.000</C2></COORD>
+                  <COORD><C1>2600100.000</C1><C2>1200100.000</C2></COORD>
+                  <COORD><C1>2600000.000</C1><C2>1200100.000</C2></COORD>
+                  <COORD><C1>2600000.000</C1><C2>1200000.000</C2></COORD>
+                </POLYLINE>
+              </BOUNDARY>
+              <BOUNDARY>
+                <POLYLINE>
+                  <COORD><C1>2600020.000</C1><C2>1200020.000</C2></COORD>
+                  <COORD><C1>2600040.000</C1><C2>1200020.000</C2></COORD>
+                  <COORD><C1>2600040.000</C1><C2>1200040.000</C2></COORD>
+                  <COORD><C1>2600020.000</C1><C2>1200020.000</C2></COORD>
+                </POLYLINE>
+              </BOUNDARY>
+            </CLIPPED>
+            <CLIPPED>
+              <BOUNDARY>
+                <POLYLINE>
+                  <COORD><C1>2600300.000</C1><C2>1200000.000</C2></COORD>
+                  <COORD><C1>2600400.000</C1><C2>1200000.000</C2></COORD>
+                  <COORD><C1>2600400.000</C1><C2>1200100.000</C2></COORD>
+                  <COORD><C1>2600300.000</C1><C2>1200000.000</C2></COORD>
+                </POLYLINE>
+              </BOUNDARY>
+            </CLIPPED>
+          </SURFACE>
+        </Zone>
+      </Clip.Extract.Item>
+    </Clip.Extract>
+  </DATASECTION>
+</TRANSFER>

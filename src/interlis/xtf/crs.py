@@ -1,7 +1,7 @@
 """Coordinate reference system of a coordinate domain, shared by the converters and the validators.
 
-The EPSG code comes only from a `!!@CRS=EPSG:<digits>` annotation above a concrete domain; a generic domain
-gets it through `EXTENDS` or a `CONTEXT` rebinding. It is never guessed from bounds or axis names.
+From the domain's `REFSYS "EPSG:<n>"` (RM24 3.8.8), else its `!!@CRS=EPSG:<n>` (the only way in INTERLIS 2.3);
+a generic domain's comes through `EXTENDS`, the basket's `ili:domains` or a `CONTEXT`. Never guessed.
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from interlis.metamodel.instance import MetaInstance
 CRS_URI_PREFIX = "http://www.opengis.net/def/crs/EPSG/0/"
 
 _FALLBACK: ContextVar[int | None] = ContextVar("_FALLBACK", default=None)
+# The current basket's `ili:domains`: generic domain qualified name -> concrete domain qualified name.
+_ASSIGNED: ContextVar[dict[str, str] | None] = ContextVar("_ASSIGNED", default=None)
 
 _CONTEXT_CLASS = "IlisMeta16.ModelData.Context"
 _MODEL_CLASS = "IlisMeta16.ModelData.Model"
@@ -27,7 +29,8 @@ _MODEL_CLASS = "IlisMeta16.ModelData.Model"
 class CrsResolution:
     """The CRS of a coordinate domain, or the reason it has none.
 
-    `provenance` is "annotation", "extends", "context" or "cli"; `warnings` are `(rule, detail)` findings.
+    `provenance` is "refsys", "annotation", "extends", "context", "basket" or "cli"; `warnings` are
+    `(rule, detail)` findings.
     """
 
     epsg: int | None = None
@@ -56,12 +59,73 @@ def fallback_crs(epsg: int | None) -> Iterator[None]:
         _FALLBACK.reset(token)
 
 
+@contextlib.contextmanager
+def assigned_domains(assignments: dict[str, str] | None) -> Iterator[None]:
+    """Within the block, a generic domain the basket's `ili:domains` assigns takes that concrete domain."""
+    token = _ASSIGNED.set(assignments or None)
+    try:
+        yield
+    finally:
+        _ASSIGNED.reset(token)
+
+
+def _lookup_domain(name: str, symbol_table: SymbolTable | None, repository: ModelRepository | None) -> object:
+    found = symbol_table.resolve(name) if symbol_table is not None else None
+    if found is None and repository is not None and "." in name:
+        found = repository.resolve_external(name.split(".", 1)[0], name, ["CoordType", "Domain"])
+    return found
+
+
+def _assigned_concrete(
+    domain: MetaInstance, symbol_table: SymbolTable | None, repository: ModelRepository | None
+) -> tuple[MetaInstance | None, str | None]:
+    """`(concrete domain, assignment text)` the current basket's `ili:domains` gives `domain` or an ancestor.
+
+    `(None, text)` when the assignment names a domain that does not resolve; `(None, None)` when none applies.
+    """
+    assignments = _ASSIGNED.get()
+    if assignments is None:
+        return None, None
+    chain = _chain(domain)
+    for generic_name, concrete_name in assignments.items():
+        generic = _lookup_domain(generic_name, symbol_table, repository)
+        if generic is not None and any(generic is c for c in chain):
+            concrete = _lookup_domain(concrete_name, symbol_table, repository)
+            return (concrete if isinstance(concrete, MetaInstance) else None), f"{generic_name}={concrete_name}"
+    return None, None
+
+
 def _name_of(domain: MetaInstance) -> str:
     return getattr(domain, "Name", None) or "<anonymous>"
 
 
 def _own_annotation(domain: MetaInstance) -> CrsResolution | None:
-    """The CRS written on `domain` itself, a failed resolution if that annotation is unusable, `None` if absent."""
+    """The CRS declared on `domain` itself: its `REFSYS`, else its `!!@CRS` annotation; `None` if neither."""
+    annotation = _own_crs_annotation(domain)
+    raw = getattr(domain, "RefSys", None)
+    if raw is None:
+        return annotation
+    scheme, _, code = raw.partition(":")
+    if scheme.strip().upper() != "EPSG" or not code.strip().isdigit():
+        return CrsResolution(
+            reason="invalid-annotation",
+            domain=domain,
+            detail=f'domain {_name_of(domain)}: REFSYS "{raw}" is not EPSG:<digits>',
+        )
+    epsg = int(code.strip())
+    warnings = ()
+    if annotation is not None and annotation.epsg not in (None, epsg):
+        warnings = (
+            (
+                "CRS-REFSYS-ANNOTATION-CONFLICT",
+                f'domain {_name_of(domain)}: REFSYS "{raw}" kept over !!@CRS=EPSG:{annotation.epsg}',
+            ),
+        )
+    return CrsResolution(epsg=epsg, provenance="refsys", domain=domain, warnings=warnings)
+
+
+def _own_crs_annotation(domain: MetaInstance) -> CrsResolution | None:
+    """The `!!@CRS` annotation on `domain` itself, a failed resolution if it is unusable, `None` if absent."""
     annotations = [m for m in getattr(domain, "MetaAttribute", None) or [] if getattr(m, "Name", None) == "CRS"]
     if not annotations:
         return None
@@ -191,7 +255,12 @@ def context_binding(
 def context_concrete_domain(
     domain: MetaInstance | None, symbol_table: SymbolTable | None, repository: ModelRepository | None
 ) -> MetaInstance | None:
-    """The single concrete domain a `CONTEXT` binds `domain` to, `None` when unbound or ambiguous."""
+    """The concrete domain of `domain`: the basket's `ili:domains`, else a single `CONTEXT` binding, else `None`."""
+    if domain is None or not any(getattr(d, "Generic", False) for d in _chain(domain)):
+        return None  # only a GENERIC domain is bound; checked first as validators call this per value
+    assigned, _ = _assigned_concrete(domain, symbol_table, repository)
+    if assigned is not None:
+        return assigned
     binding = context_binding(domain, symbol_table, repository)
     return binding[0] if binding is not None and len(binding) == 1 else None
 
@@ -230,6 +299,24 @@ def _resolve(
     direct = _along_extends(coord_type)
     if direct is not None:
         return direct
+    assigned, assignment = _assigned_concrete(coord_type, symbol_table, repository)
+    if assignment is not None:
+        if assigned is None:
+            return CrsResolution(
+                reason="generic-unbound",
+                domain=coord_type,
+                detail=f"the basket's ili:domains {assignment} names a domain that is not available",
+            )
+        concrete = _along_extends(assigned)
+        if concrete is None or concrete.epsg is None:
+            return concrete or CrsResolution(
+                reason="undeclared",
+                domain=assigned,
+                detail=f"{_name_of(assigned)}, assigned by the basket's ili:domains, declares no CRS",
+            )
+        return CrsResolution(
+            epsg=concrete.epsg, provenance="basket", domain=concrete.domain, warnings=concrete.warnings
+        )
     binding = context_binding(coord_type, symbol_table, repository)
     if binding is not None:
         if len(binding) != 1:
@@ -290,6 +377,7 @@ def crs_uri(
 __all__ = [
     "CRS_URI_PREFIX",
     "CrsResolution",
+    "assigned_domains",
     "context_binding",
     "context_concrete_domain",
     "context_instances",

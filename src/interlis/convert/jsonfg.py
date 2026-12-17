@@ -29,6 +29,7 @@ from interlis.convert.geometry_kinds import (
     primary_geometry_problems,
 )
 from interlis.convert.jsonschema import (
+    SURFACE_BOUNDARY_SUFFIX,
     TYPE_KEY,
     class_schema_keys,
     convertible_roots,
@@ -52,7 +53,7 @@ from interlis.convert.wgs84 import fallback_geometry
 from interlis.diagnostic_ids import REGISTRY
 from interlis.metamodel.instance import MetaInstance
 from interlis.runtime.parse import unquote_interlis_string
-from interlis.xtf.crs import reason_rule, resolve_crs
+from interlis.xtf.crs import assigned_domains, reason_rule, resolve_crs
 from interlis.xtf.parse import RawNode, XtfObject, XtfTransfer
 from interlis.xtf.schema import (
     ResolvedAttribute,
@@ -61,6 +62,7 @@ from interlis.xtf.schema import (
     home_symbol_table,
     is_class_compatible,
     is_integer_range,
+    line_attribute_structure,
     line_coord_type,
     resolve_attribute,
     resolve_class,
@@ -77,6 +79,8 @@ from interlis.xtf.validate import (
     extract_reference,
     geom_tag,
     group_by_tag,
+    line_attributes,
+    polyline_segments,
 )
 
 JSON_FG_VERSION = "1.0"
@@ -409,10 +413,8 @@ def _read_polyline(node: RawNode) -> list[list[float]] | dict[str, Any] | None:
     Consecutive segments of one kind form a run (`LineString` / `CircularString`, chained arcs sharing endpoints);
     a single arc run returns a bare `CircularString`, mixed runs a `CompoundCurve`.
     """
-    if geom_tag(node) != "POLYLINE" or not node.children:
-        return None
-    segments = node.children
-    if geom_tag(segments[0]) != "COORD":
+    segments = polyline_segments(node) if geom_tag(node) == "POLYLINE" else []
+    if not segments or geom_tag(segments[0]) != "COORD":
         return None
     start = read_coord(segments[0])
     if start is None:
@@ -1012,6 +1014,14 @@ def _object_to_feature(
     for geom_name, geometry, _ in resolved_geometries:
         if geom_name not in placed_names and geom_name not in geometry_names_set:
             properties[geom_name] = geometry
+
+    for name in geometry_names:
+        structure = line_attribute_structure(resolved_attrs[name].type_instance)
+        raw_nodes = obj.attributes.get(name)
+        if structure is not None and raw_nodes:
+            value = surface_line_attributes(raw_nodes[0], structure, symbol_table)
+            if value is not None:
+                properties[name + SURFACE_BOUNDARY_SUFFIX] = value
 
     # A top-level geometry attribute that did not become `place` keeps its GeoJSON value in `properties`;
     # only an unreadable one (`None`) is left out.
@@ -1825,23 +1835,64 @@ def _join_pieces(pieces: list[dict[str, Any]]) -> dict[str, Any]:
     return {"type": "CompoundCurve", "geometries": parts}
 
 
-def _surface_boundaries(attr_node: RawNode) -> list[list[dict[str, Any]]] | None:
-    """Each BOUNDARY of a SURFACE/AREA attribute value as its POLYLINE pieces (line geometries), or `None`."""
+def _surface_boundary_polylines(attr_node: RawNode) -> list[list[tuple[RawNode, dict[str, Any]]]] | None:
+    """Each BOUNDARY of a SURFACE/AREA attribute value as its `(POLYLINE node, line geometry)` pieces, or `None`."""
     surface = attr_node.children[0] if attr_node.children else None
     if surface is None or geom_tag(surface) not in _SURFACE_TAGS:
         return None
-    boundaries: list[list[dict[str, Any]]] = []
+    boundaries: list[list[tuple[RawNode, dict[str, Any]]]] = []
     for boundary in (c for c in surface.children if geom_tag(c) in BOUNDARY_TAGS):
-        pieces: list[dict[str, Any]] = []
+        pieces: list[tuple[RawNode, dict[str, Any]]] = []
         for polyline in (c for c in boundary.children if geom_tag(c) == "POLYLINE"):
             value = _read_polyline(polyline)
             if value is None:
                 return None
-            pieces.append(_as_line(value))
+            pieces.append((polyline, _as_line(value)))
         if not pieces:
             return None
         boundaries.append(pieces)
     return boundaries or None
+
+
+def _surface_boundaries(attr_node: RawNode) -> list[list[dict[str, Any]]] | None:
+    """Each BOUNDARY of a SURFACE/AREA attribute value as its POLYLINE pieces (line geometries), or `None`."""
+    boundaries = _surface_boundary_polylines(attr_node)
+    return None if boundaries is None else [[piece for _node, piece in pieces] for pieces in boundaries]
+
+
+def surface_line_attributes(
+    attr_node: RawNode, structure: MetaInstance, symbol_table: SymbolTable | None
+) -> list[dict[str, Any]] | None:
+    """INTERLIS 2.3 line attributes of a surface as RM23's `SurfaceBoundary {Lines: LIST OF SurfaceEdge}`.
+
+    Consecutive edges with equal values (around the ring too) form one edge, as an INSPECTION gives them (RM23 2.15).
+    """
+    boundaries = _surface_boundary_polylines(attr_node)
+    if boundaries is None:
+        return None
+    out: list[dict[str, Any]] = []
+    for pieces in boundaries:
+        lines: list[dict[str, Any]] = []
+        for polyline, geometry in pieces:
+            node = line_attributes(polyline)
+            values = (
+                members_value(
+                    concrete_structure(structure, node.tag, *([symbol_table] if symbol_table else [])),
+                    group_by_tag(node.children),
+                    symbol_table=symbol_table,
+                )
+                if node is not None
+                else None
+            )
+            if lines and lines[-1]["LineAttrs"] == values:
+                lines[-1]["Geometry"] = _join_pieces([lines[-1]["Geometry"], geometry])
+            else:
+                lines.append({"Geometry": geometry, "LineAttrs": values})
+        if len(lines) > 1 and lines[-1]["LineAttrs"] == lines[0]["LineAttrs"]:
+            last = lines.pop()
+            lines[0]["Geometry"] = _join_pieces([last["Geometry"], lines[0]["Geometry"]])
+        out.append({"Lines": lines})
+    return out
 
 
 def _boundary_geometry(edges: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1855,10 +1906,11 @@ def _boundary_geometry(edges: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _line_segments(polyline: RawNode) -> list[tuple[list[float], list[float] | None]] | None:
     """`(end point, arc point)` of every segment of a POLYLINE; the first is the `StartSegment` (length 0)."""
-    if geom_tag(polyline) != "POLYLINE" or not polyline.children or geom_tag(polyline.children[0]) != "COORD":
+    nodes = polyline_segments(polyline) if geom_tag(polyline) == "POLYLINE" else []
+    if not nodes or geom_tag(nodes[0]) != "COORD":
         return None
     segments: list[tuple[list[float], list[float] | None]] = []
-    for node in polyline.children:
+    for node in nodes:
         tag = geom_tag(node)
         if tag == "COORD":
             end = read_coord(node)
@@ -2152,15 +2204,16 @@ def _object_features(
             continue
         # The declaring model's table holds the associations embedding a role on `cls`.
         cls_table = home_symbol_table(obj.qualified_class, symbol_table=symbol_table, repository=repository)
-        feature = object_to_feature(
-            obj,
-            cls,
-            standalone=False,
-            symbol_table=cls_table,
-            repository=repository,
-            omit_multivalue=include_child_rows,
-            feature_type=type_keys.get(id(cls)),
-        )
+        with assigned_domains(obj.domains):
+            feature = object_to_feature(
+                obj,
+                cls,
+                standalone=False,
+                symbol_table=cls_table,
+                repository=repository,
+                omit_multivalue=include_child_rows,
+                feature_type=type_keys.get(id(cls)),
+            )
         feature[INTERLIS_KEY] = {"class": obj.qualified_class, **({"basket": obj.basket} if obj.basket else {})}
         yield feature
         if include_child_rows:
