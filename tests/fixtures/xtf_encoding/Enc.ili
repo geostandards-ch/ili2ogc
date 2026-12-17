@@ -1,0 +1,43 @@
+INTERLIS 2.3;
+
+MODEL Enc (en) AT "http://example.org" VERSION "1" =
+
+  DOMAIN
+    !!@CRS=EPSG:2056
+    LV95 = COORD
+      2460000.000 .. 2870000.000 [INTERLIS.m],
+      1045000.000 .. 1310000.000 [INTERLIS.m],
+      ROTATION 2 -> 1;
+
+  STRUCTURE Note =
+    Text: TEXT*20;
+  END Note;
+
+  TOPIC Parcels =
+    CLASS Owner =
+      Label: TEXT*20;
+    END Owner;
+    CLASS Parcel =
+      Name: TEXT*20;
+      Code: INTERLIS.STANDARDOID;
+      Outline: SURFACE WITH (ARCS, STRAIGHTS) VERTEX LV95 WITHOUT OVERLAPS > 0.05;
+      Notes: BAG {0..*} OF Note;
+    END Parcel;
+    ASSOCIATION Ownership =
+      Of -- {0..*} Parcel;
+      By -- {0..1} Owner;
+    END Ownership;
+    ASSOCIATION Neighbour =
+      Left -- {0..*} Parcel;
+      Right -- {0..*} Parcel;
+    END Neighbour;
+  END Parcels;
+
+  TOPIC Buildings =
+    CLASS Parcel =
+      Footprint: LV95;
+      Height: 0.0 .. 500.0;
+    END Parcel;
+  END Buildings;
+
+END Enc.

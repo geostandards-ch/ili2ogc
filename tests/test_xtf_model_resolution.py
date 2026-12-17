@@ -16,11 +16,11 @@ from interlis.xtf.parse import XtfModelRef, XtfTransfer
 FIXTURES_DIR = Path(__file__).parent / "fixtures/multi_file"
 
 
-def _transfer(names: list[str]) -> XtfTransfer:
+def _transfer(names: list[str], version: str = "2026-08-03") -> XtfTransfer:
     return XtfTransfer(
         sender=None,
         ili_version=None,
-        models=[XtfModelRef(name=n, version="2026-08-07", uri="https://example.org") for n in names],
+        models=[XtfModelRef(name=n, version=version, uri="https://example.org") for n in names],
         baskets=[],
     )
 
@@ -48,3 +48,10 @@ def test_header_completeness_covers_all_four_states():
         "NoSuchModel": "missing",
         "BrokenSyntax": "indexed_but_failed",
     }
+
+
+def test_header_completeness_reports_another_model_version():
+    repository = ModelRepository([FIXTURES_DIR])
+    build_from_file(FIXTURES_DIR / "importer.ili", repository=repository)
+    (status,) = header_completeness(_transfer(["Base"], version="1999-01-01"), repository=repository)
+    assert (status.status, status.found_version) == ("other_version", "2026-08-03")

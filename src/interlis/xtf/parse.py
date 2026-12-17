@@ -4,11 +4,19 @@ Each attribute is kept as a raw XML subtree (`RawNode`); its meaning depends on 
 Parsing is incremental so large files fit in memory. XTF 2.3 and 2.4 envelopes are both accepted.
 """
 
-from collections.abc import Iterator
+import contextlib
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
+
+
+def _own_namespace(tag: str) -> str:
+    """The namespace of a `{uri}name` tag; "" for none and for the XTF 2.3 transfer namespace (no model's)."""
+    uri = tag[1:].split("}", 1)[0] if tag.startswith("{") else ""
+    return "" if _ENCODING_BY_NAMESPACE.get(uri) == "2.3" else uri
 
 
 def _strip_ns(tag: str) -> str:
@@ -16,21 +24,63 @@ def _strip_ns(tag: str) -> str:
 
 
 _DELETE_OBJECT_TAG = "{http://www.interlis.ch/xtf/2.4/INTERLIS}delete"
+# Namespace of the root `transfer` element -> transfer encoding (= INTERLIS language) version.
+_ENCODING_BY_NAMESPACE = {"http://www.interlis.ch/INTERLIS2.3": "2.3", "http://www.interlis.ch/xtf/2.4/INTERLIS": "2.4"}
+
+
+# A model's `XMLNS` namespace -> its name; only the `.ili` files know it, the transfer header names models only.
+_NAMESPACE_MODEL: ContextVar[Callable[[str], str | None] | None] = ContextVar("_NAMESPACE_MODEL", default=None)
+
+
+@contextlib.contextmanager
+def model_namespaces(lookup: Callable[[str], str | None]) -> Iterator[None]:
+    """Within the block, a tag in a namespace `lookup` knows (a model's `XMLNS`) belongs to that model."""
+    token = _NAMESPACE_MODEL.set(lookup)
+    try:
+        yield
+    finally:
+        _NAMESPACE_MODEL.reset(token)
+
+
+# `(model, bare class name)` -> the `Topic` defining it; without it a bare XTF 2.4 name is read in its basket's topic.
+_CLASS_TOPIC: ContextVar[Callable[[str, str], str | None] | None] = ContextVar("_CLASS_TOPIC", default=None)
+
+
+@contextlib.contextmanager
+def class_topics(lookup: Callable[[str, str], str | None]) -> Iterator[None]:
+    """Within the block, a bare XTF 2.4 class name is placed in the topic `lookup` gives for it.
+
+    A basket of a topic that extends another may hold the classes of the topic it extends (RM24 4.3.7).
+    """
+    token = _CLASS_TOPIC.set(lookup)
+    try:
+        yield
+    finally:
+        _CLASS_TOPIC.reset(token)
+
+
+def _default_namespace_model(uri: str) -> str | None:
+    prefix = "http://www.interlis.ch/xtf/2.4/"
+    name = uri[len(prefix) :] if uri.startswith(prefix) else ""
+    return name if name and name != "INTERLIS" else None
 
 
 def _model_name_from_tag(tag: str) -> str | None:
     """Return the MODEL name a namespaced XTF 2.4 tag belongs to, or `None` for a bare XTF 2.3 tag.
 
-    The namespace URI ends in the model name, which is needed to build `Model.Topic.Class`.
+    RM24 4.3.3: the namespace is the model's `XMLNS`, else `http://www.interlis.ch/xtf/2.4/<ModelName>`.
     """
     if not tag.startswith("{"):
         return None
     uri = tag[1:].split("}", 1)[0]
-    prefix = "http://www.interlis.ch/xtf/2.4/"
-    if not uri.startswith(prefix):
-        return None
-    name = uri[len(prefix) :]
-    return name if name and name != "INTERLIS" else None
+    lookup = _NAMESPACE_MODEL.get()
+    return (lookup(uri) if lookup is not None else None) or _default_namespace_model(uri)
+
+
+def parse_domain_assignments(value: str | None) -> dict[str, str]:
+    """`ili:domains="M.Generic=M.Concrete ..."` (space-separated assignments) as a dict."""
+    pairs = (item.partition("=") for item in (value or "").split())
+    return {generic: concrete for generic, sep, concrete in pairs if sep and generic and concrete}
 
 
 def _get_attr_ci(elem: ET.Element, name: str) -> str | None:
@@ -50,7 +100,7 @@ def _get_attr_ci(elem: ET.Element, name: str) -> str | None:
 class RawNode:
     """Raw XML subtree for one attribute (or one of its descendants).
 
-    The namespace is stripped from the tag and the text is trimmed (`None` if empty).
+    The namespace is stripped from the tag (kept in `ns`) and the text is trimmed (`None` if empty).
     """
 
     tag: str
@@ -58,6 +108,7 @@ class RawNode:
     attrib: dict[str, str]
     children: list["RawNode"] = field(default_factory=list)
     blank: str = ""
+    ns: str = ""
 
 
 @dataclass
@@ -75,6 +126,8 @@ class XtfObject:
     (an `INSERT`)."""
     basket: str | None = None
     """The BID of the basket the object was read from."""
+    domains: dict[str, str] | None = None
+    """The basket's `ili:domains` (generic -> concrete domain qualified names), shared by its objects."""
 
 
 @dataclass
@@ -84,6 +137,10 @@ class XtfBasket:
     kind: str | None
     endstate: str | None
     objects: list[XtfObject] = field(default_factory=list)
+    domains: dict[str, str] = field(default_factory=dict)
+    """`ili:domains` (RM24 4.3.6): each generic domain's qualified name -> the concrete domain's, for this basket."""
+    consistency: str | None = None
+    """`CONSISTENCY` / `ili:consistency`: `INCOMPLETE` marks a data extract (RM23 3.3.6, RM24 4.3.6)."""
 
 
 @dataclass
@@ -106,6 +163,7 @@ def _to_raw_node(elem: ET.Element) -> RawNode:
     if text is None and len(elem) == 0 and elem.get("OID"):
         text = elem.get("OID")
     return RawNode(
+        ns=_own_namespace(elem.tag),
         tag=_strip_ns(elem.tag),
         text=text,
         attrib=dict(elem.attrib),
@@ -137,6 +195,7 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
             upper_tag = tag.upper()
             if parent_role is None:
                 role = "transfer"
+                ili_version = _ENCODING_BY_NAMESPACE.get(elem.tag[1:].split("}", 1)[0]) if elem.tag[:1] == "{" else None
             elif parent_role == "transfer":
                 role = (
                     "headersection"
@@ -163,6 +222,8 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
                     qualified_topic=qualified_topic,
                     kind=_get_attr_ci(elem, "KIND"),
                     endstate=_get_attr_ci(elem, "ENDSTATE"),
+                    domains=parse_domain_assignments(_get_attr_ci(elem, "DOMAINS")),
+                    consistency=_get_attr_ci(elem, "CONSISTENCY"),
                 )
                 yield ("basket", current_basket)
             elif parent_role == "basket":
@@ -171,7 +232,15 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
                 # `Model.Topic.Class` from the basket TOPIC. XTF 2.3: the tag is already complete.
                 model_name = _model_name_from_tag(elem.tag)
                 basket_topic = current_basket.qualified_topic.rsplit(".", 1)[-1]
-                qualified_class = f"{model_name}.{basket_topic}.{tag}" if model_name else tag
+                # A class name two topics share is `Topic.Class` in XTF 2.4 (RM24 4.3.7).
+                if not model_name:
+                    qualified_class = tag
+                elif "." in tag:
+                    qualified_class = f"{model_name}.{tag}"
+                else:
+                    lookup = _CLASS_TOPIC.get()
+                    topic = (lookup(model_name, tag) if lookup is not None else None) or basket_topic
+                    qualified_class = f"{model_name}.{topic}.{tag}"
                 operation = (_get_attr_ci(elem, "OPERATION") or "").upper() or None
                 if elem.tag == _DELETE_OBJECT_TAG:  # `DeleteObject`: names a TID only, never its class
                     qualified_class, operation = "", "DELETE"
@@ -181,6 +250,7 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
                     attributes={},
                     operation=operation,
                     basket=current_basket.bid,
+                    domains=current_basket.domains or None,
                 )
             elif parent_role == "object":
                 role = "attribute"
@@ -214,7 +284,8 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
         elif role == "headersection":
             if sender is None:  # not already set via the XTF 2.4 "sender" child role above
                 sender = _get_attr_ci(elem, "SENDER")
-            ili_version = _get_attr_ci(elem, "VERSION")
+            # XTF 2.3 states it as HEADERSECTION VERSION; XTF 2.4 only through the namespace.
+            ili_version = _get_attr_ci(elem, "VERSION") or ili_version
             yield ("header", (sender, ili_version, models))
 
 

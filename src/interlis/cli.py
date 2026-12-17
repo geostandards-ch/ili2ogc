@@ -11,6 +11,7 @@ import importlib.resources
 import json
 import sys
 import warnings
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,15 +19,17 @@ from typing import Any
 
 from interlis.builder.forward_refs import SymbolTable
 from interlis.builder.model_builder import InterlisModelBuilder
-from interlis.builder.repository import ModelRepository
+from interlis.builder.repository import ModelRepository, namespace_models
 from interlis.cli_style import ExitCode, use_color
 from interlis.cli_style import error as _error
 from interlis.cli_style import warn as _warn
 from interlis.convert import cartosym as _cartosym_mod
 from interlis.convert import cql2 as _cql2_mod
+from interlis.convert import ili_version as _ili_version_mod
 from interlis.convert import jsonfg as _jsonfg_mod
 from interlis.convert import jsonschema as _jsonschema_mod
 from interlis.convert import sql as _sql_mod
+from interlis.convert import xtf_encoding as _xtf_encoding_mod
 from interlis.convert import xtf_writer as _xtf_writer_mod
 from interlis.convert.jsonfg import transfer_to_feature_collection
 from interlis.convert.jsonschema import model_to_json_schema
@@ -38,6 +41,7 @@ from interlis.convert.translation import (
     rename_json_schema,
     rename_sql_ddl,
 )
+from interlis.diagnostic_ids import REGISTRY
 from interlis.diagnostics import (
     Diagnostic,
     DiagnosticBag,
@@ -50,11 +54,18 @@ from interlis.diagnostics import (
     similar_rules,
 )
 from interlis.metamodel.instance import MetaInstance
-from interlis.runtime.parse import meta_attribute_comments_in_file, parse_file
+from interlis.runtime.parse import ili_version, meta_attribute_comments_in_file, parse_file, read_ili_text
 from interlis.xtf.crs import fallback_crs
 from interlis.xtf.jsonfg_validate import validate_jsonfg
 from interlis.xtf.model_resolution import header_completeness, header_model_lookup, root_model_names
-from interlis.xtf.parse import is_incremental, iter_objects, parse_xtf, read_skeleton
+from interlis.xtf.parse import (
+    class_topics,
+    is_incremental,
+    iter_objects,
+    model_namespaces,
+    parse_xtf,
+    read_skeleton,
+)
 from interlis.xtf.validate import validate_stream, validate_transfer
 
 _DEV_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -82,6 +93,18 @@ def open_builder(repository: ModelRepository | None) -> InterlisModelBuilder:
     """
     with _resource_dirs() as (mappings_dir, spec_dir):
         return InterlisModelBuilder(mappings_dir, spec_dir, repository=repository)
+
+
+def _build_reporting_input_problems(builder: InterlisModelBuilder, tree, *, quiet: bool = False) -> None:
+    """Build `tree` without the builder's spec-gap noise, but print its input problems (class C, e.g. an import)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        builder.build(tree)
+    if quiet:
+        return
+    for diagnostic in builder_warnings_to_diagnostics(caught):
+        if REGISTRY[diagnostic.rule][0] == "C":
+            _warn(f"[{diagnostic.rule}] {diagnostic.message}")
 
 
 def _tool_version() -> str:
@@ -649,11 +672,19 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
     transfer = read_skeleton(xtf_path) if args.stream else parse_xtf(xtf_path)
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
+    if repository is not None:
+        repository.expect_transfer(transfer.ili_version, {m.name: m.version for m in transfer.models if m.version})
 
     resolved = _resolve_schema_model_path(xtf_path, transfer, args, repository)
     if isinstance(resolved, ExitCode):
         return resolved
     model_path, root_model_name = resolved
+    model_language = ili_version(read_ili_text(model_path))
+    if transfer.ili_version and model_language and model_language != transfer.ili_version and not args.quiet:
+        _warn(
+            f"[XTF-ILI-VERSION-MIXED] {xtf_path.name} is encoded in INTERLIS {transfer.ili_version}, its model "
+            f"{model_path.name} is INTERLIS {model_language} - neither reference manual defines that encoding"
+        )
 
     tree, syntax_errors = parse_file(model_path)
     if syntax_errors:
@@ -663,9 +694,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         return ExitCode.INVALID
 
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     if repository is not None and root_model_name is not None:
         # Avoids rebuilding the root model when header_completeness() checks it.
@@ -683,6 +712,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
             f"{len(header_status) - len(incomplete)}/{len(header_status)} resolved"
         )
         for s in incomplete:
+            if s.status == "other_version":
+                print(
+                    f"  [XTF-HEADER-MODEL-VERSION] {s.name} VERSION={s.version!r} not in --repo, "
+                    f"validated against VERSION={s.found_version!r}"
+                )
+                continue
             label = {"missing": "not in --repo", "indexed_but_failed": "found but failed to build"}[s.status]
             print(f"  [{label}] {s.name} VERSION={s.version!r} URI={s.uri!r}")
         print()
@@ -776,9 +811,7 @@ def cmd_validate_jsonfg(args: argparse.Namespace) -> int:
         return ExitCode.INVALID
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
     issues = validate_jsonfg(
         document,
         symbol_table=builder.symbol_table,
@@ -1105,6 +1138,14 @@ def cmd_convert_jsonfg(args: argparse.Namespace) -> int:
     return _finish(bag, args)
 
 
+def _model_names(
+    repo_dirs: list[str], repository: ModelRepository | None, tables: dict[str, Any]
+) -> _xtf_encoding_mod.ModelNames:
+    """The models' element names and namespaces (XTF 2.4), from the `--repo` directories and models already built."""
+    declared = {model: uri for uri, model in namespace_models([Path(d) for d in repo_dirs]).items()}
+    return _xtf_encoding_mod.ModelNames(tables=dict(tables), repository=repository, declared_namespaces=declared)
+
+
 def cmd_write_xtf(args: argparse.Namespace) -> int:
     """Write one `VIEW TOPIC` VIEW's data as an .xtf transfer, evaluated against a source .xtf.
 
@@ -1129,9 +1170,7 @@ def cmd_write_xtf(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     candidate_views = [
         inst
@@ -1173,6 +1212,9 @@ def cmd_write_xtf(args: argparse.Namespace) -> int:
     transfer = parse_xtf(xtf_path)
     bid = args.bid or view_name or "view"
     unmapped: list[_jsonfg_mod.UnmappedValue] = []
+    encoding = args.encoding or ili_version(read_ili_text(model_path)) or "2.3"
+    view_model = qualified_view.split(".", 1)[0] if qualified_view else None
+    names = _model_names(args.repo, repository, {view_model: builder.symbol_table} if view_model else {})
     try:
         text = _xtf_writer_mod.write_xtf(
             view,
@@ -1184,6 +1226,8 @@ def cmd_write_xtf(args: argparse.Namespace) -> int:
             merge_with_source=args.merge_with_source,
             catalogs=[parse_xtf(Path(c)) for c in args.catalog],
             unmapped=unmapped,
+            encoding=encoding,
+            names=names,
         )
     except ValueError as exc:
         _error(str(exc))
@@ -1221,9 +1265,7 @@ def cmd_convert_sld(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     graphics = [
         inst
@@ -1297,6 +1339,106 @@ def cmd_convert_sld(args: argparse.Namespace) -> int:
     return ExitCode.INVALID if refused else ExitCode.OK
 
 
+def _read_exact(path: Path) -> tuple[str, str]:
+    """The text of `path` as written (line endings kept) and the encoding it was decoded with."""
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return raw.decode("iso-8859-1"), "iso-8859-1"
+
+
+def _repository_texts(directories: list[str]) -> list[str]:
+    """The text of every .ili file under the `--repo` directories."""
+    return [read_ili_text(path) for d in directories for path in sorted(Path(d).rglob("*.ili"))]
+
+
+def _bindings(args: argparse.Namespace, texts: list[str]) -> dict[str, list[str]] | None:
+    """The generic-domain bindings found in the model `texts`, then `--bind` over them (None if one is malformed)."""
+    explicit = _parse_bindings(args.bind)
+    return None if explicit is None else {**_ili_version_mod.discover_bindings(texts), **explicit}
+
+
+def _parse_bindings(values: list[str]) -> dict[str, list[str]] | None:
+    """`--bind GENERIC_MODEL=MODEL[,MODEL...]` as {generic model: [models]}; None (after the error) if malformed."""
+    bindings: dict[str, list[str]] = {}
+    for binding in values:
+        generic, _, concrete = binding.partition("=")
+        if not generic or not concrete:
+            _error(f"--bind expects GENERIC_MODEL=MODEL[,MODEL...], got {binding!r}")
+            return None
+        bindings.setdefault(generic, []).extend(concrete.split(","))
+    return bindings
+
+
+def cmd_convert_ili(args: argparse.Namespace) -> int:
+    """Rewrite INTERLIS model files between 2.3 and 2.4, changing only what the language change needs."""
+    paths = [Path(f) for f in args.files]
+    missing = [p for p in paths if not p.is_file()]
+    for path in missing:
+        _error(f"file not found: {path}")
+    if missing:
+        return ExitCode.NOT_FOUND
+    others = [read_ili_text(path) for path in paths] + _repository_texts(args.repo)
+    bindings = _bindings(args, others) if args.to == "2.3" else {}
+    if bindings is None:
+        return ExitCode.USAGE
+    if args.to == "2.4":
+        convert = _ili_version_mod.to_24
+    else:
+
+        def convert(text: str):
+            return _ili_version_mod.to_23(text, bindings, others)
+
+    if len(paths) > 1 and not args.output:
+        _error("several files need -o DIR")
+        return ExitCode.USAGE
+    code = ExitCode.OK
+    for path in paths:
+        text, encoding = _read_exact(path)
+        result = convert(text)
+        for note in result.notes:
+            if not args.quiet:
+                print(f"{path}:{note.line}: [{note.rule}] {note.message}", file=sys.stderr)
+        if not result.ok:
+            code = ExitCode.INVALID
+        elif not args.output:
+            sys.stdout.write(result.text)
+        else:
+            target = Path(args.output) / path.name if len(paths) > 1 else Path(args.output)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(result.text.encode(encoding))
+    return code
+
+
+def cmd_convert_xtf(args: argparse.Namespace) -> int:
+    """Re-encode an .xtf transfer as XTF 2.3 or XTF 2.4, value for value."""
+    path = Path(args.file)
+    if not path.is_file():
+        _error(f"file not found: {path}")
+        return ExitCode.NOT_FOUND
+    transfer = parse_xtf(path)
+    repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
+    if repository is not None:
+        open_builder(repository)  # wires the repository to build the models it is asked for
+    names = _model_names(args.repo, repository, {}) if repository is not None else None
+    bindings = _bindings(args, _repository_texts(args.repo))
+    if bindings is None:
+        return ExitCode.USAGE
+    if names is not None:
+        names.bindings = bindings
+    try:
+        text = _xtf_writer_mod.render_xtf(transfer, encoding=args.to, names=names)
+    except ValueError as exc:
+        _error(str(exc))
+        return ExitCode.INVALID
+    if args.output:
+        _write_text(args.output, text + "\n", encoding="utf-8")
+    else:
+        print(text)
+    return ExitCode.OK
+
+
 def cmd_convert_cql2(args: argparse.Namespace) -> int:
     """Compile every per-Feature CONSTRAINT of an .ili model to a CQL2-JSON filter (OGC API - Features Part 3).
 
@@ -1317,9 +1459,7 @@ def cmd_convert_cql2(args: argparse.Namespace) -> int:
 
     repository = ModelRepository([Path(d) for d in args.repo]) if args.repo else None
     builder = open_builder(repository)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        builder.build(tree)
+    _build_reporting_input_problems(builder, tree, quiet=getattr(args, "quiet", False))
 
     roots = [
         inst
@@ -1794,6 +1934,13 @@ def main(argv: list[str] | None = None) -> int:
         "the new VIEW basket.",
     )
     write_xtf_parser.add_argument(
+        "--encoding",
+        choices=["2.3", "2.4"],
+        default=None,
+        help="XTF encoding to write. Omitted: that of the model's INTERLIS version (a 2.4 transfer is looked up "
+        "against 2.4 models only).",
+    )
+    write_xtf_parser.add_argument(
         "-o",
         "--output",
         default=None,
@@ -1884,13 +2031,132 @@ def main(argv: list[str] | None = None) -> int:
     )
     convert_cql2_parser.set_defaults(func=cmd_convert_cql2)
 
+    convert_ili_parser = subparsers.add_parser(
+        "convert-ili",
+        help="Rewrite INTERLIS model files between 2.3 and 2.4, keeping what the target lacks as comments.",
+    )
+    convert_ili_parser.add_argument("files", nargs="+", metavar="FILE", help="Path(s) of the .ili file(s) to convert.")
+    convert_ili_parser.add_argument(
+        "--to",
+        choices=["2.3", "2.4"],
+        required=True,
+        help="Target INTERLIS version; a file already in it is copied as it is.",
+    )
+    convert_ili_parser.add_argument(
+        "-o",
+        "--output",
+        default=None,
+        metavar="PATH",
+        help="Write to this file (one input) or to this directory under each file's own name (several). "
+        "Omitted: stdout.",
+    )
+    convert_ili_parser.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Directory of .ili models - repeatable. With --to 2.3 it tells which models make a generic coordinate "
+        "domain concrete (a CONTEXT, else the models whose domains extend it, like CHBase V2's "
+        "GeometryCHLV95_V2 for Geometry_V2): a class with an attribute of such a domain becomes abstract, with one "
+        "extension per model (<Class>_<Model>, a name proposed here).",
+    )
+    convert_ili_parser.add_argument(
+        "--bind",
+        action="append",
+        default=[],
+        metavar="GENERIC_MODEL=MODEL[,MODEL...]",
+        help="With --to 2.3: state the concrete models of a generic model yourself, instead of --repo finding them. "
+        "Repeatable.",
+    )
+    convert_ili_parser.add_argument("-q", "--quiet", action="store_true", help="Don't print the notes.")
+    convert_ili_parser.set_defaults(func=cmd_convert_ili)
+
+    convert_xtf_parser = subparsers.add_parser(
+        "convert-xtf",
+        help="Re-encode an .xtf transfer as XTF 2.3 or XTF 2.4.",
+    )
+    convert_xtf_parser.add_argument("file", help="Path to the .xtf transfer.")
+    convert_xtf_parser.add_argument(
+        "--to",
+        choices=["2.3", "2.4"],
+        required=True,
+        help="Target XTF encoding; the models' INTERLIS version "
+        "should be the same (a 2.4 transfer is looked up against 2.4 models only).",
+    )
+    convert_xtf_parser.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Directory of the .ili models of the transfer - repeatable. Needed for XTF 2.4, which names its "
+        "elements by model, and to re-code a value read from an XTF 2.4 file.",
+    )
+    convert_xtf_parser.add_argument(
+        "-o", "--output", default=None, metavar="FILE", help="Write to FILE instead of stdout."
+    )
+    convert_xtf_parser.add_argument(
+        "--bind",
+        action="append",
+        default=[],
+        metavar="GENERIC_MODEL=MODEL[,MODEL...]",
+        help="State the concrete models of a generic model yourself, instead of --repo finding them (as in "
+        "convert-ili). An object whose class has an attribute of a generic domain goes to 2.3 under the extension "
+        "its basket's ili:domains selects, and back to 2.4 under its own class with the ili:domains set. Repeatable.",
+    )
+    convert_xtf_parser.set_defaults(func=cmd_convert_xtf)
+
     args = parser.parse_args(argv)
     if args.command in _DEPRECATED_COMMANDS:
         print(
             f"warning: 'interlis {args.command}' is deprecated, use 'interlis {_DEPRECATED_COMMANDS[args.command]}'",
             file=sys.stderr,
         )
-    return args.func(args)
+    with model_namespaces(_namespace_lookup(args)), class_topics(_class_topic_lookup(args)):
+        return args.func(args)
+
+
+def _namespace_lookup(args: argparse.Namespace) -> Callable[[str], str | None]:
+    """The model of an `XMLNS` namespace, from the `--repo` directories and `--model` file, scanned on first need."""
+    paths = [Path(d) for d in getattr(args, "repo", None) or []]
+    model = getattr(args, "model", None)
+    if isinstance(model, str) and model.endswith(".ili"):
+        paths.append(Path(model))
+    table: dict[str, str] | None = None
+
+    def lookup(uri: str) -> str | None:
+        nonlocal table
+        if uri.startswith(("http://www.interlis.ch/xtf/2.4/", "http://www.interlis.ch/geometry/")):
+            return None  # the fixed rule or a predefined namespace: no scan needed
+        if table is None:
+            table = namespace_models(paths)
+        return table.get(uri)
+
+    return lookup
+
+
+def _class_topic_lookup(args: argparse.Namespace) -> Callable[[str, str], str | None]:
+    """The topic defining a class, from the `--repo` directories and `--model` file, built on first need."""
+    dirs = [Path(d) for d in getattr(args, "repo", None) or []]
+    model = getattr(args, "model", None)
+    if isinstance(model, str) and model.endswith(".ili"):
+        dirs.append(Path(model).parent)
+    names: _xtf_encoding_mod.ModelNames | None = None
+
+    def lookup(model_name: str, tag: str) -> str | None:
+        nonlocal names
+        if not dirs:
+            return None
+        if names is None:
+            repository = ModelRepository(dirs)
+            open_builder(repository)
+            names = _xtf_encoding_mod.ModelNames(repository=repository)
+        try:
+            parts = names.qualified_name(model_name, tag).split(".")
+        except _xtf_encoding_mod.NotRepresentable:
+            return None
+        return parts[1] if len(parts) == 3 else None
+
+    return lookup
 
 
 if __name__ == "__main__":

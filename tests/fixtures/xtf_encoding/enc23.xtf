@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
+  <HEADERSECTION SENDER="test" VERSION="2.3">
+    <MODELS><MODEL NAME="Enc" VERSION="1" URI="http://example.org"/></MODELS>
+  </HEADERSECTION>
+  <DATASECTION>
+    <Enc.Parcels BID="b1">
+      <Enc.Parcels.Parcel TID="p1">
+        <Name>North</Name><Code OID="CH12345678901234"/>
+        <Outline>
+          <SURFACE>
+            <BOUNDARY>
+              <POLYLINE>
+                <COORD><C1>2600000.000</C1><C2>1200000.000</C2></COORD>
+                <COORD><C1>2600100.000</C1><C2>1200000.000</C2></COORD>
+              </POLYLINE>
+              <POLYLINE>
+                <COORD><C1>2600100.000</C1><C2>1200000.000</C2></COORD>
+                <ARC><C1>2600100.000</C1><C2>1200100.000</C2><A1>2600150.000</A1><A2>1200050.000</A2><R>50.000</R></ARC>
+                <COORD><C1>2600000.000</C1><C2>1200100.000</C2></COORD>
+                <COORD><C1>2600000.000</C1><C2>1200000.000</C2></COORD>
+              </POLYLINE>
+            </BOUNDARY>
+            <BOUNDARY>
+              <POLYLINE>
+                <COORD><C1>2600020.000</C1><C2>1200020.000</C2></COORD>
+                <COORD><C1>2600040.000</C1><C2>1200020.000</C2></COORD>
+                <COORD><C1>2600040.000</C1><C2>1200040.000</C2></COORD>
+                <COORD><C1>2600020.000</C1><C2>1200020.000</C2></COORD>
+              </POLYLINE>
+            </BOUNDARY>
+          </SURFACE>
+        </Outline>
+        <By REF="o1"/>
+        <Notes>
+          <Enc.Note><Text>first</Text></Enc.Note>
+          <Enc.Note><Text>second</Text></Enc.Note>
+        </Notes>
+      </Enc.Parcels.Parcel>
+      <Enc.Parcels.Owner TID="o1"><Label>Smith</Label></Enc.Parcels.Owner>
+      <Enc.Parcels.Parcel TID="p2"><Name>South</Name></Enc.Parcels.Parcel>
+      <Enc.Parcels.Neighbour>
+        <Left REF="p1"/>
+        <Right REF="p2"/>
+      </Enc.Parcels.Neighbour>
+    </Enc.Parcels>
+    <Enc.Buildings BID="b2">
+      <Enc.Buildings.Parcel TID="q1">
+        <Footprint><COORD><C1>2600010.000</C1><C2>1200010.000</C2></COORD></Footprint>
+        <Height>12.5</Height>
+      </Enc.Buildings.Parcel>
+    </Enc.Buildings>
+  </DATASECTION>
+</TRANSFER>

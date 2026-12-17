@@ -3,12 +3,26 @@
 `render_xtf` serializes a transfer as is; `write_view_basket` evaluates a VIEW TOPIC's views into one new basket.
 """
 
+import io
 from collections.abc import Sequence
+from dataclasses import replace
 from xml.etree import ElementTree as ET
+from xml.sax.saxutils import XMLGenerator
+from xml.sax.xmlreader import AttributesNSImpl
 
 from interlis.builder.forward_refs import SymbolTable
 from interlis.builder.repository import ModelRepository
+from interlis.convert.ili_version import edges_attribute_name
 from interlis.convert.jsonfg import UnmappedValue, evaluate_view_objects
+from interlis.convert.xtf_encoding import (
+    GEOMETRY_NS,
+    ILI_NS,
+    ModelNames,
+    NotRepresentable,
+    bound_class_23,
+    recode_attributes,
+    unbound_classes_24,
+)
 from interlis.metamodel.instance import MetaInstance
 from interlis.xtf.parse import RawNode, XtfBasket, XtfModelRef, XtfObject, XtfTransfer
 
@@ -48,6 +62,8 @@ def _basket_element(basket: XtfBasket, attr_order_by_class: dict[str, list[str]]
         attrib["KIND"] = basket.kind
     if basket.endstate is not None:
         attrib["ENDSTATE"] = basket.endstate
+    if basket.consistency is not None:
+        attrib["CONSISTENCY"] = basket.consistency
     elem = ET.Element(basket.qualified_topic, attrib)
     for obj in basket.objects:
         order = (attr_order_by_class or {}).get(obj.qualified_class)
@@ -55,11 +71,25 @@ def _basket_element(basket: XtfBasket, attr_order_by_class: dict[str, list[str]]
     return elem
 
 
-def render_xtf(transfer: XtfTransfer, *, attr_order_by_class: dict[str, list[str]] | None = None) -> str:
-    """Serialize `transfer` to XTF 2.3 wire text - the bare, UPPERCASE-attribute convention `xtf/parse.py` reads.
+def render_xtf(
+    transfer: XtfTransfer,
+    *,
+    attr_order_by_class: dict[str, list[str]] | None = None,
+    encoding: str = "2.3",
+    names: ModelNames | None = None,
+) -> str:
+    """Serialize `transfer` as XTF `encoding` ("2.3" or "2.4") wire text.
 
     `attr_order_by_class` (keyed by `XtfObject.qualified_class`) overrides attribute order for VIEW-derived classes.
+    XTF 2.4 names elements by model, so it needs `names`; a value read from an XTF 2.4 file needs them in 2.3 too.
+    Raises `NotRepresentable` for a value the encoding cannot carry.
     """
+    if encoding == "2.4":
+        if names is None:
+            raise NotRepresentable("XTF 2.4 names its elements by model: the models are needed")
+        return _render_xtf24(transfer, attr_order_by_class or {}, names)
+    if names is not None:
+        transfer = _in_23(transfer, names)
     root = ET.Element("TRANSFER", {"xmlns": _XTF23_NAMESPACE})
     header = ET.SubElement(root, "HEADERSECTION", {"VERSION": "2.3"})
     if transfer.sender is not None:
@@ -76,6 +106,192 @@ def render_xtf(transfer: XtfTransfer, *, attr_order_by_class: dict[str, list[str
     for basket in transfer.baskets:
         data.append(_basket_element(basket, attr_order_by_class))
     return '<?xml version="1.0" encoding="UTF-8"?>' + ET.tostring(root, encoding="unicode")
+
+
+def _in_23(transfer: XtfTransfer, names: ModelNames) -> XtfTransfer:
+    """`transfer` with the values read from an XTF 2.4 file re-coded as XTF 2.3."""
+    baskets = []
+    for basket in transfer.baskets:
+        objects = [
+            (
+                bound_class_23(
+                    replace(obj, attributes=recode_attributes(obj.attributes, "2.3", names, obj.qualified_class)),
+                    basket,
+                    names,
+                )
+                if obj.qualified_class
+                else obj
+            )
+            for obj in basket.objects
+        ]
+        baskets.append(replace(basket, objects=objects))
+    return replace(transfer, baskets=baskets)
+
+
+class _Xtf24Writer:
+    """Streams XTF 2.4 text: one prefix per namespace, declared on the root or on the first element using it."""
+
+    def __init__(self, names: ModelNames):
+        self.names = names
+        self.out = io.StringIO()
+        self.gen = XMLGenerator(self.out, encoding="UTF-8", short_empty_elements=True)
+        self.prefixes = {ILI_NS: "ili", GEOMETRY_NS: "geom"}
+
+    def prefix(self, namespace: str) -> tuple[str, bool]:
+        """The prefix of `namespace` and whether it is new (to be declared on the element being started)."""
+        if namespace in self.prefixes:
+            return self.prefixes[namespace], False
+        model = self.names.model_of_namespace(namespace)
+        self.prefixes[namespace] = model
+        return model, True
+
+    def start(self, namespace: str, local: str, attributes: dict[str, str] | None = None) -> list[str]:
+        declared = []
+        prefix, new = self.prefix(namespace)
+        if new:
+            self.gen.startPrefixMapping(prefix, namespace)
+            declared.append(prefix)
+        values, qnames = {}, {}
+        for key, value in (attributes or {}).items():
+            attr_ns, _, attr_local = key[1:].partition("}") if key.startswith("{") else ("", "", key)
+            attr_prefix = ""
+            if attr_ns:
+                attr_prefix, attr_new = self.prefix(attr_ns)
+                if attr_new:
+                    self.gen.startPrefixMapping(attr_prefix, attr_ns)
+                    declared.append(attr_prefix)
+            values[(attr_ns or None, attr_local)] = value
+            qnames[(attr_ns or None, attr_local)] = f"{attr_prefix}:{attr_local}" if attr_prefix else attr_local
+        self.gen.startElementNS((namespace, local), f"{prefix}:{local}", AttributesNSImpl(values, qnames))
+        return declared
+
+    def end(self, namespace: str, local: str, declared: list[str]) -> None:
+        self.gen.endElementNS((namespace, local), f"{self.prefixes[namespace]}:{local}")
+        for prefix in declared:
+            self.gen.endPrefixMapping(prefix)
+
+    def newline(self, depth: int) -> None:
+        self.gen.ignorableWhitespace("\n" + "\t" * depth)
+
+    def node(self, node: RawNode, depth: int) -> None:
+        attributes = dict(node.attrib)
+        declared = self.start(node.ns, node.tag, attributes)
+        if node.children:
+            for child in node.children:
+                self.newline(depth + 1)
+                self.node(child, depth + 1)
+            self.newline(depth)
+        elif node.text is not None:
+            self.gen.characters(node.text)
+        self.end(node.ns, node.tag, declared)
+
+
+def _split_class(qualified: str) -> tuple[str, str]:
+    model, _, rest = qualified.partition(".")
+    return model, rest
+
+
+def _render_xtf24(transfer: XtfTransfer, attr_order_by_class: dict[str, list[str]], names: ModelNames) -> str:
+    transfer = replace(transfer, baskets=[unbound_classes_24(b, names) for b in transfer.baskets])
+    writer = _Xtf24Writer(names)
+    gen = writer.gen
+    gen.startDocument()
+    models = [m.name for m in transfer.models]
+    for basket in transfer.baskets:
+        model = basket.qualified_topic.split(".", 1)[0]
+        if model not in models:
+            models.append(model)
+    root_declared = [writer.prefixes[ILI_NS], writer.prefixes[GEOMETRY_NS]]
+    gen.startPrefixMapping("ili", ILI_NS)
+    gen.startPrefixMapping("geom", GEOMETRY_NS)
+    for model in models:
+        namespace = names.namespace(model)
+        writer.prefixes[namespace] = model
+        gen.startPrefixMapping(model, namespace)
+        root_declared.append(model)
+    writer.start(ILI_NS, "transfer")
+    writer.newline(1)
+    writer.start(ILI_NS, "headersection")
+    writer.newline(2)
+    writer.start(ILI_NS, "models")
+    for model in models:
+        writer.newline(3)
+        writer.start(ILI_NS, "model")
+        gen.characters(model)
+        writer.end(ILI_NS, "model", [])
+    writer.newline(2)
+    writer.end(ILI_NS, "models", [])
+    if transfer.sender is not None:
+        writer.newline(2)
+        writer.start(ILI_NS, "sender")
+        gen.characters(transfer.sender)
+        writer.end(ILI_NS, "sender", [])
+    writer.newline(1)
+    writer.end(ILI_NS, "headersection", [])
+    writer.newline(1)
+    writer.start(ILI_NS, "datasection")
+    for basket in transfer.baskets:
+        writer.newline(2)
+        _basket24(writer, basket, attr_order_by_class)
+    writer.newline(1)
+    writer.end(ILI_NS, "datasection", [])
+    writer.newline(0)
+    writer.end(ILI_NS, "transfer", [])
+    for prefix in reversed(root_declared):
+        gen.endPrefixMapping(prefix)
+    gen.endDocument()
+    return writer.out.getvalue().rstrip("\n")
+
+
+def _basket24(writer: _Xtf24Writer, basket: XtfBasket, attr_order_by_class: dict[str, list[str]]) -> None:
+    model, topic = _split_class(basket.qualified_topic)
+    namespace = writer.names.namespace(model)
+    attributes = {f"{{{ILI_NS}}}bid": basket.bid}
+    if basket.kind is not None:
+        attributes[f"{{{ILI_NS}}}kind"] = basket.kind
+    if basket.endstate is not None:
+        attributes[f"{{{ILI_NS}}}endstate"] = basket.endstate
+    if basket.consistency is not None:
+        attributes[f"{{{ILI_NS}}}consistency"] = basket.consistency
+    if basket.domains:
+        attributes[f"{{{ILI_NS}}}domains"] = " ".join(f"{g}={c}" for g, c in basket.domains.items())
+    declared = writer.start(namespace, topic, attributes)
+    for obj in basket.objects:
+        writer.newline(3)
+        _object24(writer, obj, attr_order_by_class.get(obj.qualified_class))
+    if basket.objects:
+        writer.newline(2)
+    writer.end(namespace, topic, declared)
+
+
+def _object24(writer: _Xtf24Writer, obj: XtfObject, attr_order: list[str] | None) -> None:
+    attributes = {f"{{{ILI_NS}}}tid": obj.tid} if obj.tid is not None else {}
+    if obj.operation is not None:
+        attributes[f"{{{ILI_NS}}}operation"] = obj.operation
+    if not obj.qualified_class:  # a DeleteObject names a TID only
+        declared = writer.start(ILI_NS, "delete", attributes)
+        writer.end(ILI_NS, "delete", declared)
+        return
+    model = obj.qualified_class.split(".", 1)[0]
+    namespace, local = writer.names.namespace(model), writer.names.local_name(obj.qualified_class)
+    declared = writer.start(namespace, local, attributes)
+    written = False
+    recoded = recode_attributes(obj.attributes, "2.4", writer.names, obj.qualified_class)
+    ordered = list(attr_order) if attr_order is not None else list(obj.attributes)
+    sequence = []
+    for name in ordered:
+        sequence.append(name)
+        listed = edges_attribute_name(name)  # the pieces of a boundary follow their surface (line attributes)
+        if listed in recoded and listed not in ordered:
+            sequence.append(listed)
+    for name in sequence:
+        for node in recoded.get(name, []):
+            writer.newline(4)
+            writer.node(node, 4)
+            written = True
+    if written:
+        writer.newline(3)
+    writer.end(namespace, local, declared)
 
 
 def _view_attr_order(view: MetaInstance) -> list[str]:
@@ -138,8 +354,10 @@ def write_xtf(
     merge_with_source: bool = False,
     catalogs: Sequence[XtfTransfer] = (),
     unmapped: list[UnmappedValue] | None = None,
+    encoding: str = "2.3",
+    names: ModelNames | None = None,
 ) -> str:
-    """Compose one VIEW TOPIC's materialized data into a complete .xtf document.
+    """Compose one VIEW TOPIC's materialized data into a complete .xtf document, as XTF `encoding`.
 
     By default a standalone transfer holds only the VIEW basket and its own model; `merge_with_source=True` appends
     it to a copy of the source transfer's baskets/models instead.
@@ -161,7 +379,8 @@ def write_xtf(
         models.append(view_model)
     baskets = [*transfer.baskets, basket] if merge_with_source else [basket]
     out = XtfTransfer(sender=sender, ili_version=transfer.ili_version, models=models, baskets=baskets)
-    return render_xtf(out, attr_order_by_class={qualified_view: _view_attr_order(view)})
+    order = {qualified_view: _view_attr_order(view)}
+    return render_xtf(out, attr_order_by_class=order, encoding=encoding, names=names)
 
 
 __all__ = [

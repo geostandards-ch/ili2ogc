@@ -408,20 +408,27 @@ def coord_axes(coord_type: MetaInstance | None) -> list[MetaInstance]:
     return [axes] if isinstance(axes, MetaInstance) else []
 
 
-def line_coord_type(line_type: MetaInstance | None) -> MetaInstance | None:
-    """Return the `CoordType` given by a `LineType`'s `VERTEX` clause, else `None`.
-
-    The `Super` chain is followed because a derived line type has no VERTEX clause of its own.
-    """
+def _along_super(line_type: MetaInstance | None, attribute: str) -> MetaInstance | None:
+    """`attribute` of `line_type` or of the nearest `Super` declaring it: a derived type repeats no clause."""
     seen: set[int] = set()
-    current: MetaInstance | None = line_type
+    current = line_type
     while isinstance(current, MetaInstance) and id(current) not in seen:
         seen.add(id(current))
-        ct = getattr(current, "CoordType", None)
-        if isinstance(ct, MetaInstance):
-            return ct
+        found = getattr(current, attribute, None)
+        if isinstance(found, MetaInstance):
+            return found
         current = getattr(current, "Super", None)
     return None
+
+
+def line_attribute_structure(line_type: MetaInstance | None) -> MetaInstance | None:
+    """The STRUCTURE of an INTERLIS 2.3 line type's `LINE ATTRIBUTES`, else `None`."""
+    return _along_super(line_type, "LAStructure")
+
+
+def line_coord_type(line_type: MetaInstance | None) -> MetaInstance | None:
+    """Return the `CoordType` given by a `LineType`'s `VERTEX` clause, else `None`."""
+    return _along_super(line_type, "CoordType")
 
 
 def reference_external_status(resolved: ResolvedAttribute) -> bool | None:

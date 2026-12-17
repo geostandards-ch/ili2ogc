@@ -1,0 +1,24 @@
+INTERLIS 2.3;
+
+/* A 2.3 model with what changes in 2.4: the CRS meta-attribute and LINE ATTRIBUTES. */
+MODEL Convert23 (en) AT "http://example.org" VERSION "2026-12-06" =
+
+  DOMAIN
+    !!@CRS=EPSG:2056
+    LV95 = COORD
+      2460000.000 .. 2870000.000 [INTERLIS.m],
+      1045000.000 .. 1310000.000 [INTERLIS.m],
+      ROTATION 2 -> 1;
+
+  STRUCTURE EdgeAttrs =
+    Kind: TEXT*20;
+  END EdgeAttrs;
+
+  TOPIC Parcels =
+    CLASS Parcel =
+      Name: TEXT*20;
+      Outline: SURFACE WITH (STRAIGHTS) VERTEX LV95 WITHOUT OVERLAPS > 0.05 LINE ATTRIBUTES EdgeAttrs;
+    END Parcel;
+  END Parcels;
+
+END Convert23.

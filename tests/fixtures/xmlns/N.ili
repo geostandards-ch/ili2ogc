@@ -1,0 +1,9 @@
+INTERLIS 2.4;
+MODEL N (en) AT "http://example.org" VERSION "1" =
+  XMLNS "http://example.org/xtf/n";
+  TOPIC T =
+    CLASS C =
+      Name : MANDATORY TEXT*10;
+    END C;
+  END T;
+END N.

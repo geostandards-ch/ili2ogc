@@ -82,6 +82,7 @@ class InterlisModelBuilder(
         self.repository = repository if repository is not None else ModelRepository([])
         self.symbol_table = SymbolTable()
         self.forward_refs = ForwardRefResolver(self.symbol_table)
+        self.forward_refs.current_topic = self._current_topic_name
         self.parser_symbolic_names = InterlisParser.symbolicNames
         self._construction_stack: list[dict] = []
         self._parent_stack: list[MetaInstance] = []
@@ -119,8 +120,10 @@ class InterlisModelBuilder(
         """
         self._pending_meta_attributes = sorted(meta_attributes or [], key=lambda triple: triple[0])
         self._meta_attribute_index = 0
-        result = self.visit(tree)
-        self.forward_refs.resolve_all(repository=self.repository)
+        version_token = tree.Dec() if hasattr(tree, "Dec") else None
+        with self.repository.building(version_token.getText() if version_token is not None else None):
+            result = self.visit(tree)
+            self.forward_refs.resolve_all(repository=self.repository)
         self._apply_pending_mandatory_overrides()
         self._apply_pending_view_all_of()
         self._apply_pending_view_bare_attr_types()
@@ -145,6 +148,10 @@ class InterlisModelBuilder(
                 k: v for k, v in {**resolved.__dict__, **(resolved.model_extra or {})}.items() if not k.startswith("_")
             }
             fields["Mandatory"] = True
+            # The clone extends the named domain, as in IlisMeta16: a CONTEXT or a basket's `ili:domains` that
+            # binds the named (generic) domain must still find it along `Super`.
+            if getattr(resolved, "Name", None):
+                fields["Super"] = resolved
             instance.Type = self.registry.new_instance(resolved._qualified_class, **fields)
 
     # Predefined INTERLIS types whose names are reserved lexer tokens: HALIGNMENT and VALIGNMENT are
@@ -353,6 +360,8 @@ class InterlisModelBuilder(
             self._attach_line_forms(instance, ctx)
         elif rule_name == "formattedType":
             self._set_formatted_template(instance, ctx)
+        elif rule_name == "coordinateType":
+            self._set_coord_refsys(instance, ctx)
         if association_attribute and ctx.MANDATORY() is not None:
             self._pending_mandatory_overrides.append(instance)
 
@@ -610,6 +619,13 @@ class InterlisModelBuilder(
         if not results:
             return None
         return results[0] if len(results) == 1 else results
+
+    @staticmethod
+    def _set_coord_refsys(instance: MetaInstance, ctx: ParserRuleContext) -> None:
+        """Keep `COORD ... REFSYS "EPSG:<code>"` (RM24 3.8.8) as `RefSys`: IlisMeta16's CoordType has no attribute."""
+        token = ctx.STRING()
+        if token is not None:
+            instance.RefSys = unquote_interlis_string(token.getText())
 
     @staticmethod
     def _set_formatted_template(instance: MetaInstance, ctx: ParserRuleContext) -> None:
@@ -970,6 +986,10 @@ class InterlisModelBuilder(
                     self._set_predefined_function_call(instance, ctx)
                 if rule_name == "factor" and token_or_rule == "PARAMETER":
                     self._set_runtime_param_ref(instance, ctx)
+                if rule_name == "oIDType":
+                    # The metamodel has no OID type beside AnyOIDType: `OID TEXT*16` builds a plain TextType, so the
+                    # transfer encoding (an OID value is written differently from text) needs this marker.
+                    instance._oid_type = True
             return instance
 
         # No when_present branch matched: plain pass-through. The rule's attribute_bindings describe the matched
@@ -1130,6 +1150,13 @@ class InterlisModelBuilder(
         if not refs:
             return None
         return refs[0].getText()
+
+    def _current_topic_name(self) -> str | None:
+        """Return the name of the TOPIC enclosing the current construction, if any."""
+        for inst in reversed(self._parent_stack):
+            if inst._qualified_class == "IlisMeta16.ModelData.SubModel":
+                return getattr(inst, "Name", None)
+        return None
 
     def _current_model_name(self) -> str | None:
         """Return the name of the MODEL enclosing the current construction (disambiguates multi-MODEL files)."""
