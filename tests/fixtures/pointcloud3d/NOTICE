@@ -17,9 +17,10 @@ Copied unmodified from the swisstopo/interlis.ch model repositories -
   VERSION "2025-07-30" (provides `GeometryCHLV95_V2.Coord3`, EPSG:2056).
 - `CHBase_Part7_CONTEXT_V2.ili` - `https://models.geo.admin.ch/CH/`,
   VERSION "2021-01-06" (`ContextCHLV95_V2`).
-- `Units-20120220.ili`, `CoordSys-20151124.ili` -
-  `http://www.interlis.ch/models` (canonical base models, IMPORTS
-  closure of `Geometry3D_V2`).
+- `Units.ili` (VERSION "2014-07-09"), `CoordSys.ili` (VERSION "2026-02-25") -
+  `https://models.interlis.ch/refhb24/` (INTERLIS 2.4 base models, IMPORTS
+  closure of `Geometry3D_V2`; the INTERLIS 2.3 editions cannot be imported
+  by a 2.4 model).
 
 `LidarScan_V1.ili` imports both `Geometry3D_V2` AND `ContextCHLV95_V2`,
 same pattern as the other `Geometry3D_V2` fixture dirs.

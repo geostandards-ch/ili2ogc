@@ -1,12 +1,9 @@
-!! File Units.ili Release 2012-02-20
+!! File Units.ili Release 2014-07-09
 
-INTERLIS 2.3;
+INTERLIS 2.4;
 
-!! 2012-02-20 definition of "Bar [bar]" corrected
-!!@precursorVersion = 2005-06-06
-
-CONTRACTED TYPE MODEL Units (en) AT "http://www.interlis.ch/models"
-  VERSION "2012-02-20" =
+TYPE MODEL Units (en) AT "http://www.interlis.ch/models/refhb24"
+  VERSION "2014-07-09" =
 
   UNIT
     !! abstract Units
@@ -26,24 +23,25 @@ CONTRACTED TYPE MODEL Units (en) AT "http://www.interlis.ch/models"
     Decimeter [dm] = 0.1 [INTERLIS.m];
     Kilometer [km] = 1000 [INTERLIS.m];
 
-    Square_Meter [m2] EXTENDS Area = (INTERLIS.m*INTERLIS.m);
-    Cubic_Meter [m3] EXTENDS Volume = (INTERLIS.m*INTERLIS.m*INTERLIS.m);
+    Square_Meter [m2] EXTENDS Area   = (INTERLIS.m*INTERLIS.m);
+    Cubic_Meter  [m3] EXTENDS Volume = (INTERLIS.m*INTERLIS.m*INTERLIS.m);
 
     Minute [min] = 60 [INTERLIS.s];
-    Hour [h] = 60 [min];
-    Day [d] = 24 [h];
+    Hour   [h]   = 60 [min];
+    Day    [d]   = 24 [h];
 
     Kilometer_per_Hour [kmh] EXTENDS Velocity = (km/h);
     Meter_per_Second [ms] = 3.6 [kmh];
-    Newton [N] EXTENDS Force = (INTERLIS.kg*INTERLIS.m/INTERLIS.s/INTERLIS.s);
+    Newton [N]  EXTENDS Force = (INTERLIS.kg*INTERLIS.m/INTERLIS.s/INTERLIS.s);
     Pascal [Pa] EXTENDS Pressure = (N/m2);
-    Joule [J] EXTENDS Energy = (N*INTERLIS.m);
-    Watt [W] EXTENDS Power = (J/INTERLIS.s);
-    Volt [V] EXTENDS Electric_Potential = (W/INTERLIS.A);
+    Joule  [J]  EXTENDS Energy = (N*INTERLIS.m);
+    Watt   [W]  EXTENDS Power = (J/INTERLIS.s);
+    Volt   [V]  EXTENDS Electric_Potential = (W/INTERLIS.A);
 
     Inch [in] = 2.54 [cm];
     Foot [ft] = 0.3048 [INTERLIS.m];
     Mile [mi] = 1.609344 [km];
+
 
     Are [a] = 100 [m2];
     Hectare [ha] = 100 [a];
@@ -89,9 +87,8 @@ CONTRACTED TYPE MODEL Units (en) AT "http://www.interlis.ch/models"
     Permille = 0.001 [CountedObjects];
 
     !! ISO 4217 Currency Abbreviation
-    USDollar [USD] EXTENDS INTERLIS.MONEY;
-    Euro [EUR] EXTENDS INTERLIS.MONEY;
+    USDollar    [USD] EXTENDS INTERLIS.MONEY;
+    Euro        [EUR] EXTENDS INTERLIS.MONEY;
     SwissFrancs [CHF] EXTENDS INTERLIS.MONEY;
 
 END Units.
-
