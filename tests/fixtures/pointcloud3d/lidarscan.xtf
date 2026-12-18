@@ -1,19 +1,41 @@
-<?xml version="1.0" encoding="UTF-8"?><TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
-<HEADERSECTION SENDER="test" VERSION="2.3"><MODELS><MODEL NAME="LidarScan_V1" VERSION="2026-09-04" URI="https://example.org/models/"></MODEL></MODELS></HEADERSECTION>
-<DATASECTION>
-<LidarScan_V1.Scans BID="8a1e1e1e-0007-4000-8000-000000000007">
-<LidarScan_V1.Scans.LidarScan TID="8a1e1e1e-0008-4000-8000-000000000008">
-<Name>Test Scan</Name>
-<Cloud>
-<Geometry3D_V2.PointCloud3D>
-<Points>
-<Geometry_V2.Coord3><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD></Geometry_V2.Coord3>
-<Geometry_V2.Coord3><COORD><C1>2600001.500</C1><C2>1200002.000</C2><C3>500.400</C3></COORD></Geometry_V2.Coord3>
-<Geometry_V2.Coord3><COORD><C1>2600003.000</C1><C2>1200001.000</C2><C3>500.200</C3></COORD></Geometry_V2.Coord3>
-</Points>
-</Geometry3D_V2.PointCloud3D>
-</Cloud>
-</LidarScan_V1.Scans.LidarScan>
-</LidarScan_V1.Scans>
-</DATASECTION>
-</TRANSFER>
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns:geom="http://www.interlis.ch/geometry/1.0" xmlns:LidarScan_V1="http://www.interlis.ch/xtf/2.4/LidarScan_V1">
+	<ili:headersection>
+		<ili:models>
+			<ili:model>LidarScan_V1</ili:model>
+		</ili:models>
+		<ili:sender>test</ili:sender>
+	</ili:headersection>
+	<ili:datasection>
+		<LidarScan_V1:Scans ili:bid="8a1e1e1e-0007-4000-8000-000000000007">
+			<LidarScan_V1:LidarScan ili:tid="8a1e1e1e-0008-4000-8000-000000000008">
+				<LidarScan_V1:Name>Test Scan</LidarScan_V1:Name>
+				<LidarScan_V1:Cloud>
+					<Geometry3D_V2:PointCloud3D xmlns:Geometry3D_V2="http://www.interlis.ch/xtf/2.4/Geometry3D_V2">
+						<Geometry3D_V2:Points>
+							<geom:coord>
+								<geom:c1>2600000.000</geom:c1>
+								<geom:c2>1200000.000</geom:c2>
+								<geom:c3>500.000</geom:c3>
+							</geom:coord>
+						</Geometry3D_V2:Points>
+						<Geometry3D_V2:Points>
+							<geom:coord>
+								<geom:c1>2600001.500</geom:c1>
+								<geom:c2>1200002.000</geom:c2>
+								<geom:c3>500.400</geom:c3>
+							</geom:coord>
+						</Geometry3D_V2:Points>
+						<Geometry3D_V2:Points>
+							<geom:coord>
+								<geom:c1>2600003.000</geom:c1>
+								<geom:c2>1200001.000</geom:c2>
+								<geom:c3>500.200</geom:c3>
+							</geom:coord>
+						</Geometry3D_V2:Points>
+					</Geometry3D_V2:PointCloud3D>
+				</LidarScan_V1:Cloud>
+			</LidarScan_V1:LidarScan>
+		</LidarScan_V1:Scans>
+	</ili:datasection>
+</ili:transfer>

@@ -1,32 +1,146 @@
-<?xml version="1.0" encoding="UTF-8"?><TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
-<HEADERSECTION SENDER="test" VERSION="2.3"><MODELS><MODEL NAME="Building3D_V1" VERSION="2026-09-03" URI="https://example.org/models/"></MODEL></MODELS></HEADERSECTION>
-<DATASECTION>
-<Building3D_V1.Buildings BID="8a1e1e1e-0001-4000-8000-000000000001">
-<Building3D_V1.Buildings.Building TID="8a1e1e1e-0002-4000-8000-000000000002">
-<Name>Test Tetrahedron</Name>
-<Volume>
-<Geometry3D_V2.Solid3D>
-<OuterShell>
-<Geometry3D_V2.SurfaceShell3D>
-<Simplified>
-<Geometry3D_V2.Triangle3D>
-<Geometry><SURFACE><BOUNDARY><POLYLINE><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200008.000</C2><C3>500.000</C3></COORD><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD></POLYLINE></BOUNDARY></SURFACE></Geometry>
-</Geometry3D_V2.Triangle3D>
-<Geometry3D_V2.Triangle3D>
-<Geometry><SURFACE><BOUNDARY><POLYLINE><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200003.000</C2><C3>508.000</C3></COORD><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD></POLYLINE></BOUNDARY></SURFACE></Geometry>
-</Geometry3D_V2.Triangle3D>
-<Geometry3D_V2.Triangle3D>
-<Geometry><SURFACE><BOUNDARY><POLYLINE><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200008.000</C2><C3>500.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200003.000</C2><C3>508.000</C3></COORD><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD></POLYLINE></BOUNDARY></SURFACE></Geometry>
-</Geometry3D_V2.Triangle3D>
-<Geometry3D_V2.Triangle3D>
-<Geometry><SURFACE><BOUNDARY><POLYLINE><COORD><C1>2600005.000</C1><C2>1200008.000</C2><C3>500.000</C3></COORD><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200003.000</C2><C3>508.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200008.000</C2><C3>500.000</C3></COORD></POLYLINE></BOUNDARY></SURFACE></Geometry>
-</Geometry3D_V2.Triangle3D>
-</Simplified>
-</Geometry3D_V2.SurfaceShell3D>
-</OuterShell>
-</Geometry3D_V2.Solid3D>
-</Volume>
-</Building3D_V1.Buildings.Building>
-</Building3D_V1.Buildings>
-</DATASECTION>
-</TRANSFER>
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns:geom="http://www.interlis.ch/geometry/1.0" xmlns:Building3D_V1="http://www.interlis.ch/xtf/2.4/Building3D_V1">
+	<ili:headersection>
+		<ili:models>
+			<ili:model>Building3D_V1</ili:model>
+		</ili:models>
+		<ili:sender>test</ili:sender>
+	</ili:headersection>
+	<ili:datasection>
+		<Building3D_V1:Buildings ili:bid="8a1e1e1e-0001-4000-8000-000000000001">
+			<Building3D_V1:Building ili:tid="8a1e1e1e-0002-4000-8000-000000000002">
+				<Building3D_V1:Name>Test Tetrahedron</Building3D_V1:Name>
+				<Building3D_V1:Volume>
+					<Geometry3D_V2:Solid3D xmlns:Geometry3D_V2="http://www.interlis.ch/xtf/2.4/Geometry3D_V2">
+						<Geometry3D_V2:OuterShell>
+							<Geometry3D_V2:SurfaceShell3D>
+								<Geometry3D_V2:Simplified>
+									<Geometry3D_V2:Triangle3D>
+										<Geometry3D_V2:Geometry>
+											<geom:surface>
+												<geom:exterior>
+													<geom:polyline>
+														<geom:coord>
+															<geom:c1>2600000.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600005.000</geom:c1>
+															<geom:c2>1200008.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600010.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600000.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+													</geom:polyline>
+												</geom:exterior>
+											</geom:surface>
+										</Geometry3D_V2:Geometry>
+									</Geometry3D_V2:Triangle3D>
+									<Geometry3D_V2:Triangle3D>
+										<Geometry3D_V2:Geometry>
+											<geom:surface>
+												<geom:exterior>
+													<geom:polyline>
+														<geom:coord>
+															<geom:c1>2600000.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600010.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600005.000</geom:c1>
+															<geom:c2>1200003.000</geom:c2>
+															<geom:c3>508.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600000.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+													</geom:polyline>
+												</geom:exterior>
+											</geom:surface>
+										</Geometry3D_V2:Geometry>
+									</Geometry3D_V2:Triangle3D>
+									<Geometry3D_V2:Triangle3D>
+										<Geometry3D_V2:Geometry>
+											<geom:surface>
+												<geom:exterior>
+													<geom:polyline>
+														<geom:coord>
+															<geom:c1>2600010.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600005.000</geom:c1>
+															<geom:c2>1200008.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600005.000</geom:c1>
+															<geom:c2>1200003.000</geom:c2>
+															<geom:c3>508.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600010.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+													</geom:polyline>
+												</geom:exterior>
+											</geom:surface>
+										</Geometry3D_V2:Geometry>
+									</Geometry3D_V2:Triangle3D>
+									<Geometry3D_V2:Triangle3D>
+										<Geometry3D_V2:Geometry>
+											<geom:surface>
+												<geom:exterior>
+													<geom:polyline>
+														<geom:coord>
+															<geom:c1>2600005.000</geom:c1>
+															<geom:c2>1200008.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600000.000</geom:c1>
+															<geom:c2>1200000.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600005.000</geom:c1>
+															<geom:c2>1200003.000</geom:c2>
+															<geom:c3>508.000</geom:c3>
+														</geom:coord>
+														<geom:coord>
+															<geom:c1>2600005.000</geom:c1>
+															<geom:c2>1200008.000</geom:c2>
+															<geom:c3>500.000</geom:c3>
+														</geom:coord>
+													</geom:polyline>
+												</geom:exterior>
+											</geom:surface>
+										</Geometry3D_V2:Geometry>
+									</Geometry3D_V2:Triangle3D>
+								</Geometry3D_V2:Simplified>
+							</Geometry3D_V2:SurfaceShell3D>
+						</Geometry3D_V2:OuterShell>
+					</Geometry3D_V2:Solid3D>
+				</Building3D_V1:Volume>
+			</Building3D_V1:Building>
+		</Building3D_V1:Buildings>
+	</ili:datasection>
+</ili:transfer>

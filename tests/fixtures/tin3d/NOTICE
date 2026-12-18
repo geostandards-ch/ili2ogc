@@ -45,3 +45,5 @@ JSON-FG 1.0.0 schemas (`opengeospatial/ogc-feat-geo-json`, tag `v1.0.0`,
 files, as of 2026-09-04)** - this whole fixture is synthetic and has not
 been checked against a real producer's data. Revalidate against a real
 example the day one surfaces.
+
+The transfer file is encoded as XTF 2.4, the encoding of an INTERLIS 2.4 model.

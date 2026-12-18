@@ -124,12 +124,10 @@
   ],
   "x-interlis": {
     "sender": "test",
-    "iliVersion": "2.3",
+    "iliVersion": "2.4",
     "models": [
       {
-        "name": "Building3D_V1",
-        "version": "2026-09-03",
-        "uri": "https://example.org/models/"
+        "name": "Building3D_V1"
       }
     ],
     "baskets": [
