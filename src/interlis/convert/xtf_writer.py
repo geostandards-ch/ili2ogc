@@ -169,6 +169,8 @@ class _Xtf24Writer:
         self.gen.endElementNS((namespace, local), f"{self.prefixes[namespace]}:{local}")
         for prefix in declared:
             self.gen.endPrefixMapping(prefix)
+        # A declaration ends with its element: a following sibling declares the namespace again.
+        self.prefixes = {uri: prefix for uri, prefix in self.prefixes.items() if prefix not in declared}
 
     def newline(self, depth: int) -> None:
         self.gen.ignorableWhitespace("\n" + "\t" * depth)
