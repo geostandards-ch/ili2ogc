@@ -54,3 +54,5 @@ files, 0/92 real `.xtf` files, as of 2026-09-04)** - this whole fixture is
 synthetic and has not been checked against a real producer's data.
 Revalidate against a real example the day one surfaces - including the
 wire shape itself, not just the JSON-FG target.
+
+The transfer file is encoded as XTF 2.4, the encoding of an INTERLIS 2.4 model.

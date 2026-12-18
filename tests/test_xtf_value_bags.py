@@ -17,8 +17,7 @@ ILIVALIDATOR = Path(os.environ.get("ILIVALIDATOR_JAR", "/tmp/claude-1000/iv115/i
 
 def _feature(tmp_path: Path, xtf: Path, repo: Path) -> dict:
     out = tmp_path / "out.json"
-    # 2: warnings only (the pointcloud3d fixture keeps the INTERLIS 2.3 Units and CoordSys).
-    assert main(["convert-jsonfg", str(xtf), "--repo", str(repo), "-o", str(out)]) in (0, 2)
+    assert main(["convert-jsonfg", str(xtf), "--repo", str(repo), "-o", str(out)]) == 0
     return json.loads(out.read_text())["features"][0]
 
 
@@ -29,13 +28,25 @@ def test_repeated_elements_are_read_as_the_values_of_the_list(tmp_path):
     assert [p["coordinates"][2] for p in feature["properties"]["Pts"]] == [500.0, 501.0]
 
 
+WRAPPED_23 = """<?xml version="1.0" encoding="UTF-8"?><TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
+<HEADERSECTION SENDER="test" VERSION="2.3"><MODELS><MODEL NAME="LidarScan_V1" VERSION="2026-09-04" URI="https://example.org/models/">
+</MODEL></MODELS></HEADERSECTION>
+<DATASECTION><LidarScan_V1.Scans BID="b"><LidarScan_V1.Scans.LidarScan TID="o"><Name>Scan</Name><Cloud>
+<Geometry3D_V2.PointCloud3D><Points>
+<Geometry_V2.Coord3><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD></Geometry_V2.Coord3>
+<Geometry_V2.Coord3><COORD><C1>2600001.500</C1><C2>1200002.000</C2><C3>500.400</C3></COORD></Geometry_V2.Coord3>
+<Geometry_V2.Coord3><COORD><C1>2600003.000</C1><C2>1200001.000</C2><C3>500.200</C3></COORD></Geometry_V2.Coord3>
+</Points></Geometry3D_V2.PointCloud3D></Cloud></LidarScan_V1.Scans.LidarScan></LidarScan_V1.Scans></DATASECTION></TRANSFER>
+"""
+
+
 def test_conversion_to_24_writes_one_element_per_point(tmp_path):
-    converted = tmp_path / "lidar24.xtf"
-    source = CLOUD / "lidarscan.xtf"
-    assert main(["convert-xtf", str(source), "--to", "2.4", "--repo", str(CLOUD), "-o", str(converted)]) in (0, 2)
+    source, converted = tmp_path / "lidar23.xtf", tmp_path / "lidar24.xtf"
+    source.write_text(WRAPPED_23)
+    assert main(["convert-xtf", str(source), "--to", "2.4", "--repo", str(CLOUD), "-o", str(converted)]) == 0
     text = converted.read_text()
     assert text.count("<Geometry3D_V2:Points>") == text.count("<geom:coord>") == 3
-    assert main(["validate-xtf", str(converted), "--repo", str(CLOUD)]) in (0, 2)
+    assert main(["validate-xtf", str(converted), "--repo", str(CLOUD)]) == 0
     assert _feature(tmp_path, converted, CLOUD)["place"] == _feature(tmp_path, source, CLOUD)["place"]
 
 

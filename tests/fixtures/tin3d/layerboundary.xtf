@@ -1,22 +1,82 @@
-<?xml version="1.0" encoding="UTF-8"?><TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
-<HEADERSECTION SENDER="test" VERSION="2.3"><MODELS><MODEL NAME="GeologicalLayer_V1" VERSION="2026-09-04" URI="https://example.org/models/"></MODEL></MODELS></HEADERSECTION>
-<DATASECTION>
-<GeologicalLayer_V1.Geology BID="8a1e1e1e-0005-4000-8000-000000000005">
-<GeologicalLayer_V1.Geology.LayerBoundary TID="8a1e1e1e-0006-4000-8000-000000000006">
-<Name>Test Layer</Name>
-<Surface>
-<Geometry3D_V2.Tin3D>
-<Simplified>
-<Geometry3D_V2.Triangle3D>
-<Geometry><SURFACE><BOUNDARY><POLYLINE><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>400.000</C3></COORD><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>402.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200008.000</C2><C3>398.000</C3></COORD><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>400.000</C3></COORD></POLYLINE></BOUNDARY></SURFACE></Geometry>
-</Geometry3D_V2.Triangle3D>
-<Geometry3D_V2.Triangle3D>
-<Geometry><SURFACE><BOUNDARY><POLYLINE><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>402.000</C3></COORD><COORD><C1>2600015.000</C1><C2>1200008.000</C2><C3>399.000</C3></COORD><COORD><C1>2600005.000</C1><C2>1200008.000</C2><C3>398.000</C3></COORD><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>402.000</C3></COORD></POLYLINE></BOUNDARY></SURFACE></Geometry>
-</Geometry3D_V2.Triangle3D>
-</Simplified>
-</Geometry3D_V2.Tin3D>
-</Surface>
-</GeologicalLayer_V1.Geology.LayerBoundary>
-</GeologicalLayer_V1.Geology>
-</DATASECTION>
-</TRANSFER>
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns:geom="http://www.interlis.ch/geometry/1.0" xmlns:GeologicalLayer_V1="http://www.interlis.ch/xtf/2.4/GeologicalLayer_V1">
+	<ili:headersection>
+		<ili:models>
+			<ili:model>GeologicalLayer_V1</ili:model>
+		</ili:models>
+		<ili:sender>test</ili:sender>
+	</ili:headersection>
+	<ili:datasection>
+		<GeologicalLayer_V1:Geology ili:bid="8a1e1e1e-0005-4000-8000-000000000005">
+			<GeologicalLayer_V1:LayerBoundary ili:tid="8a1e1e1e-0006-4000-8000-000000000006">
+				<GeologicalLayer_V1:Name>Test Layer</GeologicalLayer_V1:Name>
+				<GeologicalLayer_V1:Surface>
+					<Geometry3D_V2:Tin3D xmlns:Geometry3D_V2="http://www.interlis.ch/xtf/2.4/Geometry3D_V2">
+						<Geometry3D_V2:Simplified>
+							<Geometry3D_V2:Triangle3D>
+								<Geometry3D_V2:Geometry>
+									<geom:surface>
+										<geom:exterior>
+											<geom:polyline>
+												<geom:coord>
+													<geom:c1>2600000.000</geom:c1>
+													<geom:c2>1200000.000</geom:c2>
+													<geom:c3>400.000</geom:c3>
+												</geom:coord>
+												<geom:coord>
+													<geom:c1>2600010.000</geom:c1>
+													<geom:c2>1200000.000</geom:c2>
+													<geom:c3>402.000</geom:c3>
+												</geom:coord>
+												<geom:coord>
+													<geom:c1>2600005.000</geom:c1>
+													<geom:c2>1200008.000</geom:c2>
+													<geom:c3>398.000</geom:c3>
+												</geom:coord>
+												<geom:coord>
+													<geom:c1>2600000.000</geom:c1>
+													<geom:c2>1200000.000</geom:c2>
+													<geom:c3>400.000</geom:c3>
+												</geom:coord>
+											</geom:polyline>
+										</geom:exterior>
+									</geom:surface>
+								</Geometry3D_V2:Geometry>
+							</Geometry3D_V2:Triangle3D>
+							<Geometry3D_V2:Triangle3D>
+								<Geometry3D_V2:Geometry>
+									<geom:surface>
+										<geom:exterior>
+											<geom:polyline>
+												<geom:coord>
+													<geom:c1>2600010.000</geom:c1>
+													<geom:c2>1200000.000</geom:c2>
+													<geom:c3>402.000</geom:c3>
+												</geom:coord>
+												<geom:coord>
+													<geom:c1>2600015.000</geom:c1>
+													<geom:c2>1200008.000</geom:c2>
+													<geom:c3>399.000</geom:c3>
+												</geom:coord>
+												<geom:coord>
+													<geom:c1>2600005.000</geom:c1>
+													<geom:c2>1200008.000</geom:c2>
+													<geom:c3>398.000</geom:c3>
+												</geom:coord>
+												<geom:coord>
+													<geom:c1>2600010.000</geom:c1>
+													<geom:c2>1200000.000</geom:c2>
+													<geom:c3>402.000</geom:c3>
+												</geom:coord>
+											</geom:polyline>
+										</geom:exterior>
+									</geom:surface>
+								</Geometry3D_V2:Geometry>
+							</Geometry3D_V2:Triangle3D>
+						</Geometry3D_V2:Simplified>
+					</Geometry3D_V2:Tin3D>
+				</GeologicalLayer_V1:Surface>
+			</GeologicalLayer_V1:LayerBoundary>
+		</GeologicalLayer_V1:Geology>
+	</ili:datasection>
+</ili:transfer>

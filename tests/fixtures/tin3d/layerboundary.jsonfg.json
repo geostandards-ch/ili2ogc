@@ -73,12 +73,10 @@
   ],
   "x-interlis": {
     "sender": "test",
-    "iliVersion": "2.3",
+    "iliVersion": "2.4",
     "models": [
       {
-        "name": "GeologicalLayer_V1",
-        "version": "2026-09-04",
-        "uri": "https://example.org/models/"
+        "name": "GeologicalLayer_V1"
       }
     ],
     "baskets": [

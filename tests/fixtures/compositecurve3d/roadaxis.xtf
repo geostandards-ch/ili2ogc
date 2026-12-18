@@ -1,24 +1,56 @@
-<?xml version="1.0" encoding="UTF-8"?><TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
-<HEADERSECTION SENDER="test" VERSION="2.3"><MODELS><MODEL NAME="RoadAxis_V1" VERSION="2026-09-04" URI="https://example.org/models/"></MODEL></MODELS></HEADERSECTION>
-<DATASECTION>
-<RoadAxis_V1.Roads BID="8a1e1e1e-0003-4000-8000-000000000003">
-<RoadAxis_V1.Roads.RoadAxis TID="8a1e1e1e-0004-4000-8000-000000000004">
-<Name>Test Road</Name>
-<Axis>
-<Geometry3D_V2.CompositeCurve3D>
-<Simplified>
-<Geometry3D_V2.PolylineStraight3D>
-<Directed>true</Directed>
-<Geometry><POLYLINE><COORD><C1>2600000.000</C1><C2>1200000.000</C2><C3>500.000</C3></COORD><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>505.000</C3></COORD></POLYLINE></Geometry>
-</Geometry3D_V2.PolylineStraight3D>
-<Geometry3D_V2.PolylineStraight3D>
-<Directed>true</Directed>
-<Geometry><POLYLINE><COORD><C1>2600010.000</C1><C2>1200000.000</C2><C3>505.000</C3></COORD><COORD><C1>2600010.000</C1><C2>1200010.000</C2><C3>510.000</C3></COORD></POLYLINE></Geometry>
-</Geometry3D_V2.PolylineStraight3D>
-</Simplified>
-</Geometry3D_V2.CompositeCurve3D>
-</Axis>
-</RoadAxis_V1.Roads.RoadAxis>
-</RoadAxis_V1.Roads>
-</DATASECTION>
-</TRANSFER>
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns:geom="http://www.interlis.ch/geometry/1.0" xmlns:RoadAxis_V1="http://www.interlis.ch/xtf/2.4/RoadAxis_V1">
+	<ili:headersection>
+		<ili:models>
+			<ili:model>RoadAxis_V1</ili:model>
+		</ili:models>
+		<ili:sender>test</ili:sender>
+	</ili:headersection>
+	<ili:datasection>
+		<RoadAxis_V1:Roads ili:bid="8a1e1e1e-0003-4000-8000-000000000003">
+			<RoadAxis_V1:RoadAxis ili:tid="8a1e1e1e-0004-4000-8000-000000000004">
+				<RoadAxis_V1:Name>Test Road</RoadAxis_V1:Name>
+				<RoadAxis_V1:Axis>
+					<Geometry3D_V2:CompositeCurve3D xmlns:Geometry3D_V2="http://www.interlis.ch/xtf/2.4/Geometry3D_V2">
+						<Geometry3D_V2:Simplified>
+							<Geometry3D_V2:PolylineStraight3D>
+								<Geometry3D_V2:Directed>true</Geometry3D_V2:Directed>
+								<Geometry3D_V2:Geometry>
+									<geom:polyline>
+										<geom:coord>
+											<geom:c1>2600000.000</geom:c1>
+											<geom:c2>1200000.000</geom:c2>
+											<geom:c3>500.000</geom:c3>
+										</geom:coord>
+										<geom:coord>
+											<geom:c1>2600010.000</geom:c1>
+											<geom:c2>1200000.000</geom:c2>
+											<geom:c3>505.000</geom:c3>
+										</geom:coord>
+									</geom:polyline>
+								</Geometry3D_V2:Geometry>
+							</Geometry3D_V2:PolylineStraight3D>
+							<Geometry3D_V2:PolylineStraight3D>
+								<Geometry3D_V2:Directed>true</Geometry3D_V2:Directed>
+								<Geometry3D_V2:Geometry>
+									<geom:polyline>
+										<geom:coord>
+											<geom:c1>2600010.000</geom:c1>
+											<geom:c2>1200000.000</geom:c2>
+											<geom:c3>505.000</geom:c3>
+										</geom:coord>
+										<geom:coord>
+											<geom:c1>2600010.000</geom:c1>
+											<geom:c2>1200010.000</geom:c2>
+											<geom:c3>510.000</geom:c3>
+										</geom:coord>
+									</geom:polyline>
+								</Geometry3D_V2:Geometry>
+							</Geometry3D_V2:PolylineStraight3D>
+						</Geometry3D_V2:Simplified>
+					</Geometry3D_V2:CompositeCurve3D>
+				</RoadAxis_V1:Axis>
+			</RoadAxis_V1:RoadAxis>
+		</RoadAxis_V1:Roads>
+	</ili:datasection>
+</ili:transfer>
