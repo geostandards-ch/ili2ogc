@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ili:transfer xmlns:ili="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns:geom="http://www.interlis.ch/geometry/1.0" xmlns:Pc="http://www.interlis.ch/xtf/2.4/Pc">
+<ili:headersection><ili:models><ili:model>Pc</ili:model></ili:models><ili:sender>t</ili:sender></ili:headersection>
+<ili:datasection><Pc:T ili:bid="b1"><Pc:Scan ili:tid="s1"><Pc:Pts><geom:coord><geom:c1>2600000.000</geom:c1><geom:c2>1200000.000</geom:c2><geom:c3>500.000</geom:c3></geom:coord></Pc:Pts><Pc:Pts><geom:coord><geom:c1>2600001.000</geom:c1><geom:c2>1200001.000</geom:c2><geom:c3>501.000</geom:c3></geom:coord></Pc:Pts><Pc:Tags>a</Pc:Tags><Pc:Tags>b</Pc:Tags></Pc:Scan></Pc:T></ili:datasection>
+</ili:transfer>

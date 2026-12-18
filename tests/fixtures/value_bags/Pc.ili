@@ -1,0 +1,12 @@
+INTERLIS 2.4;
+MODEL Pc (en) AT "http://example.org" VERSION "1" =
+  DOMAIN
+    !!@CRS=EPSG:2056
+    C3 = COORD 2460000.000 .. 2870000.000, 1045000.000 .. 1310000.000, -200.000 .. 5000.000;
+  TOPIC T =
+    CLASS Scan =
+      Pts : BAG {1..*} OF C3;
+      Tags : BAG {0..*} OF TEXT*10;
+    END Scan;
+  END T;
+END Pc.

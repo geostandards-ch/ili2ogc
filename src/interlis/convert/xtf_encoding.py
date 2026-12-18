@@ -21,7 +21,7 @@ from interlis.convert.ili_version import (
 )
 from interlis.metamodel.instance import MetaInstance
 from interlis.xtf.parse import RawNode, XtfBasket, XtfObject
-from interlis.xtf.schema import ResolvedAttribute, inheritance_chain, resolve_attribute
+from interlis.xtf.schema import ResolvedAttribute, bag_occurrences, inheritance_chain, resolve_attribute
 
 ILI_NS = "http://www.interlis.ch/xtf/2.4/INTERLIS"
 GEOMETRY_NS = "http://www.interlis.ch/geometry/1.0"
@@ -145,6 +145,19 @@ class ModelNames:
         return kind is not None and (
             bool(getattr(kind.type_instance, "_oid_type", False)) or kind.type_kind == "AnyOIDType"
         )
+
+    def members(self, qualified_class: str, node: RawNode, target: str) -> list[RawNode]:
+        """`node`, or one attribute element per value when it holds a `BAG`/`LIST OF` values (RM24 4.3.11.1)."""
+        kind = self._declared(qualified_class, node.tag)
+        base = getattr(kind.type_instance, "BaseType", None) if kind and kind.type_kind == "MultiValue" else None
+        if not isinstance(base, MetaInstance) or base._qualified_class.rsplit(".", 1)[-1] == "Class":
+            return [node]
+        if target == "2.3":
+            raise NotRepresentable(f"{node.tag}: INTERLIS 2.3 has no BAG or LIST of values")
+        return [
+            value if value is node else replace(value, tag=node.tag, ns="", attrib={})
+            for value in bag_occurrences(base, [node])
+        ]
 
     def is_multi_geometry(self, qualified_class: str, attribute: str) -> bool:
         """Whether the attribute is declared MULTIPOLYLINE, MULTISURFACE or MULTIAREA (RM24 3.8)."""
@@ -305,6 +318,10 @@ def recode_attributes(
     `<Class>_<Attribute>_SurfaceEdge` of the converted model, a proposal after RM23's `SurfaceEdge`); back to 2.3 the
     list gives the polylines their `LINEATTR` again.
     """
+    attributes = {
+        name: [v for n in nodes for v in names.members(owner, replace(n, tag=name), target)]
+        for name, nodes in attributes.items()
+    }
     if target == "2.3":
         return _with_line_attributes_23(attributes, names, owner)
     out: dict[str, list[RawNode]] = {}
@@ -557,7 +574,7 @@ def _recode_child(node: RawNode, target: str, names: ModelNames, multi: bool = F
         attrib=_attributes(node, target),
         children=[],
     )
-    for member in node.children:
+    for member in (value for child in node.children for value in names.members(qualified, child, target)):
         member_ns = names.attribute_namespace(qualified, member.tag) if target == "2.4" else ""
         out.children.append(_recode_value(member, target, names, member_ns, qualified))
     return out
