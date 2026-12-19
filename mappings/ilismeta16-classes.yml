@@ -2541,6 +2541,12 @@ classes:
             lower: '0'
             upper: '1'
           aggregation: null
+        PerBasket:
+          type: INTERLIS.BOOLEAN
+          multiplicity:
+            lower: '0'
+            upper: '1'
+          aggregation: null
         Constraint:
           type: IlisMeta16.ModelData.Expression
           multiplicity:

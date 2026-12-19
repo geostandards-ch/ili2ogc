@@ -82,6 +82,15 @@ def test_set_constraint_attaches_to_its_class():
     assert cls.Constraint[0]._qualified_class.endswith("SetConstraint")
 
 
+def test_set_constraint_per_basket_follows_the_basket_marker():
+    """`PerBasket` is true only for the `(BASKET)` marker, false for `(LOCAL)` and for no marker."""
+    flags = {
+        marker: _class_with_constraint(f"SET CONSTRAINT {marker} KBfrei == #false;").Constraint[0].PerBasket
+        for marker in ("(BASKET)", "(LOCAL)", "")
+    }
+    assert flags == {"(BASKET)": True, "(LOCAL)": False, "": False}
+
+
 def test_existence_constraint_attaches_to_its_class_with_a_real_attr_and_existsin():
     """Real-corpus shape (`Axis_V1_1.ili`'s `Owner REQUIRED IN AxisCatalogs...RoadOwner: OwnerCode`), reduced to a
     single model: `Attr` must be a real `PathOrInspFactor` (not the raw Container bag), `ExistsIn` the target class.
