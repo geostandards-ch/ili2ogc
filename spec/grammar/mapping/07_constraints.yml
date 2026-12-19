@@ -752,6 +752,12 @@ setConstraint:
         optional: true
       note: confirmed attribute SetConstraint.Where (Expression, ilismeta16-classes.yml); populated by
         the expression immediately following WHERE in either alternative.
+    PerBasket:
+      source:
+        field: BASKET
+        presence: true
+      note: true when the optional `(BASKET)` marker follows SET CONSTRAINT (INTERLIS 2.4 attribute); `(LOCAL)` or
+        no marker leaves it false.
     Constraint:
       source:
         field: expression
