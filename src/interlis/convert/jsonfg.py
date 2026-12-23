@@ -78,6 +78,7 @@ from interlis.xtf.validate import (
     _SURFACE_TAGS,
     BOUNDARY_TAGS,
     _axis_components,
+    extract_parts,
     extract_reference,
     geom_tag,
     group_by_tag,
@@ -513,6 +514,7 @@ def _coord_geometry(resolved: ResolvedAttribute, node: RawNode) -> dict[str, Any
 def _line_geometry(resolved: ResolvedAttribute, node: RawNode) -> dict[str, Any] | None:
     """Build the JSON-FG geometry for a line attribute, or `None` if it cannot be represented.
 
+    A line or surface cut by a data extract becomes the multi geometry of its pieces.
     In the multi case any curved part makes the whole attribute a `MultiCurve`/`MultiSurface`.
     """
     line_type = resolved.type_instance
@@ -523,21 +525,26 @@ def _line_geometry(resolved: ResolvedAttribute, node: RawNode) -> dict[str, Any]
         return None
     expected_tags = _LINE_KIND_MULTI_TAGS[kind] if multi else single_tags
     child = node.children[0] if node.children else None
-    if child is None or geom_tag(child) not in expected_tags:
+    if child is None:
+        return None
+    parts = None if multi else extract_parts(child, single_tags)
+    if parts is None and geom_tag(child) not in expected_tags:
         return None
     is_polyline = single_tags == frozenset({"POLYLINE"})
     reader = _read_polyline if is_polyline else _read_surface
     single_type = "LineString" if is_polyline else "Polygon"
     multi_type = "MultiLineString" if is_polyline else "MultiPolygon"
     curved_multi_type = "MultiCurve" if is_polyline else "MultiSurface"
-    if not multi:
+    if not multi and parts is None:
         value = reader(child)
         if value is None:
             return None
         return value if isinstance(value, dict) else {"type": single_type, "coordinates": value}
     values = []
     any_curved = False
-    for part in (c for c in child.children if geom_tag(c) in single_tags):
+    if parts is None:
+        parts = [c for c in child.children if geom_tag(c) in single_tags]
+    for part in parts:
         value = reader(part)
         if value is None:
             return None

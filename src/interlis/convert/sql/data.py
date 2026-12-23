@@ -91,6 +91,26 @@ def _geometries(value: Any) -> list[dict]:
     return []
 
 
+def _cut_in_pieces(column: Column, value: Any) -> bool:
+    """Whether `value` is a data extract's geometry in several pieces, for a column holding a single one."""
+    kind = column.geometry_type or ""
+    if kind.startswith(("Multi", "Point")):
+        return False
+    return any(
+        g["type"].startswith("Multi") and len(g.get("coordinates", g.get("geometries"))) > 1 for g in _geometries(value)
+    )
+
+
+def _single(geometry: dict) -> dict:
+    """The only piece of a one-piece multi geometry, else `geometry` itself."""
+    pieces = geometry.get("coordinates", geometry.get("geometries"))
+    if not geometry["type"].startswith("Multi") or len(pieces) != 1:
+        return geometry
+    if "geometries" in geometry:
+        return pieces[0]
+    return {"type": geometry["type"].removeprefix("Multi"), "coordinates": pieces[0]}
+
+
 def _geometry_sql(column: Column, value: Any) -> str:
     parts = _geometries(value)
     if not parts:
@@ -103,7 +123,7 @@ def _geometry_sql(column: Column, value: Any) -> str:
         if linear:
             sql = f"ST_CurveToLine({sql})"
         return f"ST_Multi(ST_CollectionExtract({sql}, {_SFA_PARTS.get(base, 3)}))"
-    sql = f"ST_GeomFromText({_sql_literal(_wkt(parts[0]))}, {column.srid})"
+    sql = f"ST_GeomFromText({_sql_literal(_wkt(_single(parts[0])))}, {column.srid})"
     return f"ST_CurveToLine({sql})" if linear else sql
 
 
@@ -309,6 +329,7 @@ def transfer_inserts(
         return f"{_quote(row.table.name)} WHERE {_quote(TID_COLUMN)} = {_sql_literal(row.tid)} AND {scope}"
 
     unresolved = 0
+    cut = 0
     counts: dict[str, int] = {}
 
     def insert_by_roles(row: _Row) -> None:
@@ -337,7 +358,7 @@ def transfer_inserts(
         counts[row.table.name] = counts.get(row.table.name, 0) + 1
 
     def insert(row: _Row, basket: int, parent_ref: str | None = None) -> None:
-        nonlocal unresolved
+        nonlocal unresolved, cut
         update = row.operation == "UPDATE"
         if not row.table.has_tid and row.operation in ("UPDATE", "DELETE") and not row.table.parent:
             insert_by_roles(row)
@@ -370,7 +391,11 @@ def transfer_inserts(
                 continue
             value = row.values if not column.source else _at(row.values, column.source)
             if column.geometry_type:
-                sql = _geometry_sql(column, value)
+                if _cut_in_pieces(column, value):
+                    cut += 1
+                    sql = "NULL"
+                else:
+                    sql = _geometry_sql(column, value)
             elif column.name in references and not isinstance(value, (dict, list)):
                 target = located.get(value) if isinstance(value, str) else None
                 if target and target[0] == references[column.name]:
@@ -423,6 +448,8 @@ def transfer_inserts(
     statements.append("COMMIT;")
     if unresolved:
         notes.append(f"{unresolved} reference(s) to an object not in these transfers left NULL")
+    if cut:
+        notes.append(f"{cut} geometr(ies) cut into several pieces by a data extract left NULL: single-geometry column")
     return ("" if out is not None else "\n".join(statements) + "\n"), counts, notes
 
 

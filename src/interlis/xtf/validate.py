@@ -5,7 +5,7 @@ inherited from an unloaded imported model; a custom LINE FORM segment is only fl
 """
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -360,6 +360,21 @@ def _line_form_infos(node: RawNode, ctx: str) -> list[str]:
     ]
 
 
+def extract_parts(node: RawNode, single_tags: frozenset[str]) -> list[RawNode] | None:
+    """The pieces of a single line or surface cut by a data extract, or `None` for any other value.
+
+    XTF 2.3 writes `CLIPPED` pieces (RM23 3.3.11.12-13); XTF 2.4 a `multipolyline`/`multisurface` in an
+    `INCOMPLETE` basket (RM24 4.3.6).
+    """
+    tag = geom_tag(node)
+    multi_tag = "MULTIPOLYLINE" if "POLYLINE" in single_tags else "MULTISURFACE"
+    if node.extract and tag == multi_tag:
+        return [c for c in node.children if geom_tag(c) in single_tags]
+    if tag in single_tags and node.children and all(geom_tag(c) == "CLIPPED" for c in node.children):
+        return [replace(c, tag=tag) for c in node.children]
+    return None
+
+
 def _validate_line_attribute(
     resolved: ResolvedAttribute, node: RawNode, ctx: str, concrete: Callable[[Any], Any] = lambda d: d
 ) -> tuple[list[str], list[str]]:
@@ -377,15 +392,17 @@ def _validate_line_attribute(
         return [], []  # Unresolved/unexpected Kind - nothing reliable to check
     expected_tags = _LINE_KIND_MULTI_TAGS[kind] if multi else single_tags
     child = node.children[0] if node.children else None
-    if child is None or geom_tag(child) not in expected_tags:
+    parts = None if multi or child is None else extract_parts(child, single_tags)
+    if parts is None and (child is None or geom_tag(child) not in expected_tags):
         found = child.tag if child is not None else "(empty)"
         label = "/".join(sorted(expected_tags))
         return [f"{ctx}: expected {label} geometry (LineType Kind={kind!r}, Multi={multi}), found {found!r}"], []
     infos = _line_form_infos(child, ctx)
     validator = _validate_polyline_node if single_tags == frozenset({"POLYLINE"}) else _validate_surface_node
-    if not multi:
-        return validator(child, axes, ctx), infos
-    parts = [c for c in child.children if geom_tag(c) in single_tags]
+    if parts is None:
+        if not multi:
+            return validator(child, axes, ctx), infos
+        parts = [c for c in child.children if geom_tag(c) in single_tags]
     if not parts:
         label = "/".join(sorted(single_tags))
         return [f"{ctx}: {child.tag} without any inner {label}"], infos
