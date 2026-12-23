@@ -109,6 +109,8 @@ class RawNode:
     children: list["RawNode"] = field(default_factory=list)
     blank: str = ""
     ns: str = ""
+    extract: bool = False
+    """A `MULTI*` element of an `INCOMPLETE` basket, where it may stand for a single line or surface."""
 
 
 @dataclass
@@ -170,6 +172,13 @@ def _to_raw_node(elem: ET.Element) -> RawNode:
         children=[_to_raw_node(c) for c in elem],
         blank=elem.text if elem.text and not elem.text.strip() and len(elem) == 0 else "",
     )
+
+
+def _mark_extract(node: RawNode) -> RawNode:
+    node.extract = node.tag.upper().startswith("MULTI")
+    for child in node.children:
+        _mark_extract(child)
+    return node
 
 
 def _walk(path: Path) -> Iterator[tuple[str, Any]]:
@@ -262,7 +271,10 @@ def _walk(path: Path) -> Iterator[tuple[str, Any]]:
         # event == "end"
         role, _tag = stack.pop()
         if role == "attribute":
-            current_object.attributes.setdefault(tag, []).append(_to_raw_node(elem))
+            node = _to_raw_node(elem)
+            if current_basket.consistency == "INCOMPLETE":
+                _mark_extract(node)
+            current_object.attributes.setdefault(tag, []).append(node)
             elem.clear()
         elif role == "object":
             yield ("object", (current_basket, current_object))

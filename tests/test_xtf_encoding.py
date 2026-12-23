@@ -409,3 +409,44 @@ def test_ilivalidator_accepts_the_multi_geometry_in_both_forms(tmp_path, models_
     in_23.write_text(render_xtf(parse_xtf(MULTI / "mu24.xtf"), encoding="2.3", names=_names(models_multi[0])))
     assert _validate(in_24, models_multi[0], tmp_path) == (0, "")
     assert _validate(in_23, models_multi[1], tmp_path) == (0, "")
+
+
+@pytest.fixture(scope="module", params=["2.3", "2.4"])
+def extract(request, clip_names, tmp_path_factory) -> Path:
+    """The data extract of `clip23.xtf` in each encoding."""
+    if request.param == "2.3":
+        return CLIP
+    path = tmp_path_factory.mktemp("extract") / "clip24.xtf"
+    path.write_text(render_xtf(parse_xtf(CLIP), encoding="2.4", names=clip_names))
+    return path
+
+
+def test_the_pieces_of_an_extract_are_valid(extract, capsys):
+    assert main(["validate-xtf", str(extract), "--repo", str(FIXTURE)]) == ExitCode.OK
+    assert "0 error(s)" in capsys.readouterr().out
+
+
+def test_the_pieces_of_an_extract_become_multi_geometries_in_json_fg(extract, tmp_path):
+    out = tmp_path / "out.json"
+    main(["convert-jsonfg", str(extract), "--repo", str(FIXTURE), "-o", str(out)])
+    properties = json.loads(out.read_text())["features"][0]["properties"]
+    assert properties["Way"]["type"] == "MultiLineString" and len(properties["Way"]["coordinates"]) == 2
+    assert properties["Zone"]["type"] == "MultiPolygon" and len(properties["Zone"]["coordinates"]) == 2
+    assert main(["validate-jsonfg", str(out), "--model", str(FIXTURE / "Clip.ili"), "--repo", str(FIXTURE)]) == 0
+
+
+def test_a_geometry_in_several_pieces_is_not_inserted_in_a_single_geometry_column(extract, capsys):
+    main(
+        ["import-xtf", str(extract), "--model", str(FIXTURE / "Clip.ili"), "--repo", str(FIXTURE), "--crs", "EPSG:2056"]
+    )
+    captured = capsys.readouterr()
+    assert "MULTI" not in captured.out
+    assert "2 geometr(ies) cut into several pieces" in captured.out + captured.err
+
+
+def test_a_multi_geometry_in_a_complete_basket_is_refused(tmp_path, clip_names, capsys):
+    text = render_xtf(parse_xtf(CLIP), encoding="2.4", names=clip_names)
+    path = tmp_path / "complete.xtf"
+    path.write_text(text.replace(' ili:consistency="INCOMPLETE"', ""))
+    assert main(["validate-xtf", str(path), "--repo", str(FIXTURE)]) != ExitCode.OK
+    assert "found 'multisurface'" in capsys.readouterr().out
